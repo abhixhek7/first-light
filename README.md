@@ -8,13 +8,13 @@ The separate [First Light test target](https://github.com/abhixhek7/first-light-
 
 Use Node.js 24.16.0 and npm 11.13.0. Run `npm ci --ignore-scripts`.
 
-Run `npm run recovery` to try the offline example. The first agent proposes a test case. Omega saves its progress under `.first-light` and stops. Copy the printed run ID. In the same directory, run `npm run resume -- --run-id ID` with that ID. A second agent reads the original evidence and writes a short draft. It does not repeat the first agent's work.
+Run `npm run recovery` to try the offline example. The first agent proposes a test case. Omega saves a checkpoint when the first agent finishes. It pauses at that checkpoint before the second agent starts. Use one local user and run only one process at a time. Copy the printed run ID. In the same directory, run `npm run resume -- --run-id ID` with that ID. A second agent reads the original evidence and writes a short draft. It does not repeat the first agent's work.
 
 Run `npm run lint`, `npm run typecheck`, and `npm test` for local checks. Use `npm run coverage` to run the tests with coverage and write `lcov.info`.
 
 ## Limitations
 
-The example uses invented evidence and fixed offline replies. It does not inspect the target, edit source, or call a live model. No scanner or worker has run against the target. There are no target coverage results or quality findings to report. The example needs no credentials. Future scans, private analysis, and live model access need separate authorization and isolation from target code.
+The example uses invented evidence and fixed offline replies. It does not inspect the target, edit source, or call a live model. [Target CI](https://github.com/abhixhek7/first-light-target/actions/runs/50516242240) produced LCOV for commit `283cf76a6de0dc66d642385b1b89ef58a0efe768`. There is no live Sonar import or proof of a candidate yet. The example needs no credentials. Future scans, private analysis, and live model access need separate authorization and isolation from target code.
 
 ## Tool disclosures
 

@@ -8,6 +8,11 @@
   "packageManager": "npm@11.13.0",
   "engines": { "node": "24.16.0", "npm": "11.13.0" },
   "scripts": {
+    "recovery": "node src/cli.ts recovery",
+    "resume": "node src/cli.ts resume",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/workflow.test.ts",
+    "coverage": "node --experimental-test-coverage --test-coverage-include=src/**/*.ts --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info --test test/workflow.test.ts",
     "lint": "biome lint .",
     "format": "biome format --write ."
   },

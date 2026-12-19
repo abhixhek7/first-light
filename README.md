@@ -1,16 +1,20 @@
 # First Light
 
-First Light is an MIT-licensed project for evaluating proposed regression tests. The goal is to help maintainers see whether a test catches a specific change in behavior and still passes on the unchanged code, rather than judging it by coverage alone.
+First Light helps maintainers decide what to test next. Coverage alone does not show whether a test catches a change in behavior.
 
-The planned test target is [es-toolkit](https://github.com/toss/es-toolkit), a separate project maintained by Toss and its contributors. First Light includes no es-toolkit source. The target retains its own MIT license and notices.
+The separate [First Light test target](https://github.com/abhixhek7/first-light-target) is based on [es-toolkit](https://github.com/toss/es-toolkit) by Toss and its contributors. First Light includes no es-toolkit source. The target retains its own MIT license and notices.
 
 ## Setup
 
-First Light uses Node.js 24.16.0 and npm 11.13.0. With a lockfile matching `package.json`, `npm ci` installs the dependencies and `npm run lint` checks the scaffold. The first test checkpoint will use `node:test` with Node’s built-in `--experimental-test-coverage` and `--test-reporter=lcov` to produce `lcov.info`.
+Use Node.js 24.16.0 and npm 11.13.0. Run `npm ci --ignore-scripts`.
+
+Run `npm run recovery` to try the offline example. The first agent proposes a test case. Omega saves its progress under `.first-light` and stops. Copy the printed run ID. In the same directory, run `npm run resume -- --run-id ID` with that ID. A second agent reads the original evidence and writes a short draft. It does not repeat the first agent's work.
+
+Run `npm run lint`, `npm run typecheck`, and `npm test` for local checks. Use `npm run coverage` to run the tests with coverage and write `lcov.info`.
 
 ## Limitations
 
-This checkpoint contains tooling configuration only. There is no workflow, test suite or CI pipeline, and no scanner or worker has run. There are no coverage results or quality gate findings to report. The scaffold uses no credentials. Future scanner, private analysis and provider access require separate authorization and isolation from target code.
+The example uses invented evidence and fixed offline replies. It does not inspect the target, edit source, or call a live model. No scanner or worker has run against the target. There are no target coverage results or quality findings to report. The example needs no credentials. Future scans, private analysis, and live model access need separate authorization and isolation from target code.
 
 ## Tool disclosures
 

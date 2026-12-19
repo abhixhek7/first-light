@@ -1,0 +1,8 @@
+node_modules/
+coverage/
+lcov.info
+.first-light/
+.scannerwork/
+.env
+.env.*
+!.env.example

@@ -102,6 +102,16 @@ const prefix = (installTmp?: string) => [
 	"YARN_ENABLE_TELEMETRY=false",
 	"-e",
 	"YARN_ENABLE_GLOBAL_CACHE=false",
+	...(installTmp
+		? []
+		: [
+				"-e",
+				"npm_config_offline=true",
+				"-e",
+				"npm_config_audit=false",
+				"-e",
+				"npm_config_fund=false",
+			]),
 	"-w",
 	"/work",
 ];
@@ -109,10 +119,23 @@ const node = ["node:24.16.0-bookworm-slim", "node", yarn];
 const tree = new Map([
 	[file, signal.source],
 	[spec, signal.spec],
+	["package.json", "{}"],
+	["node_modules/placeholder", ""],
+	[".scripts/postbuild.sh", ""],
+	["benchmarks/input", ""],
+	["tests/check-dist.spec.ts", ""],
 	[yarn, "tiny yarn"],
 ]);
-type Mode = "success" | "digest" | "exit" | "interrupt" | "invalid" | "drift";
+type Mode =
+	| "success"
+	| "digest"
+	| "exit"
+	| "interrupt"
+	| "invalid"
+	| "stderr"
+	| "drift";
 function harness(mode: Mode) {
+	const backings = new Set<string>();
 	const dirs = new Set<string>();
 	const commands: string[] = [];
 	let root = "";
@@ -198,10 +221,30 @@ function harness(mode: Mode) {
 		assert.equal(dirname(dir), root);
 		assert.equal(dirs.has(dir), false);
 		assert.deepEqual(await readdir(dir), []);
+		const backing = args
+			.find((arg) => arg.endsWith(",dst=/work"))
+			?.slice("type=bind,src=".length, -",dst=/work".length);
+		assert.ok(backing);
+		assert.equal(dirname(backing), root);
+		assert.deepEqual(await readdir(backing), []);
+		assert.equal(backings.has(backing), false);
+		for (const previous of backings)
+			await assert.rejects(access(previous), { code: "ENOENT" });
+		backings.add(backing);
+		await writeFile(join(backing, "index.js"), "generated");
+		assert.equal(opts.timeout, 355000);
 		dirs.add(dir);
 		assert.deepEqual(args, [
 			...prefix(),
-			...mount(clean, "/work"),
+			...mount(backing, "/work", true),
+			...[
+				".scripts",
+				".yarn",
+				"benchmarks",
+				"package.json",
+				"src",
+				"tests",
+			].flatMap((entry) => mount(join(clean, entry), `/work/${entry}`)),
 			...mount(join(work, ".pnp.cjs"), "/work/.pnp.cjs"),
 			...mount(join(work, ".yarn/cache"), "/work/.yarn/cache"),
 			"--tmpfs",
@@ -239,6 +282,7 @@ function harness(mode: Mode) {
 				? "{"
 				: JSON.stringify(evidence(added, failed, mode === "drift" && i === 4)),
 		);
+		if (mode === "stderr") return { ...ok, stderr: "private diagnostic" };
 		if (failed)
 			throw Object.assign(new Error("vitest"), ok, {
 				code: mode === "exit" ? 2 : 1,
@@ -254,6 +298,7 @@ for (const [mode, count] of [
 	["exit", 4],
 	["interrupt", 4],
 	["invalid", 1],
+	["stderr", 1],
 	["drift", 5],
 ] as const) {
 	test(`offline proof runner ${mode}`, async () => {

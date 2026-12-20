@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compare, report, spec, title } from "../src/compare.ts";
+import { compare, hash, report, spec, title } from "../src/compare.ts";
 import {
 	checkDiagnostics,
 	prepare,
 	processDiagnosis,
+	reportDiagnosis,
 	readEvidence,
 } from "../src/proof.ts";
 import {
@@ -162,13 +163,64 @@ test("process diagnostics expose only known tags and lengths", () => {
 		["unrecognized", "unknown"],
 	] as const) {
 		const stderr = `${text} private detail`;
-		assert.deepEqual(processDiagnosis({ stderr, stdout: "secret" }), {
+		const { lines, ...summary } = processDiagnosis({
+			stderr,
+			stdout: "secret",
+		});
+		assert.equal(lines[0]?.sha256, hash(stderr));
+		assert.equal(lines[0]?.length, stderr.length);
+		assert.deepEqual(summary, {
 			tags: [tag],
 			stderrLength: stderr.length,
 			stdoutLength: 6,
 		});
 	}
 	assert.deepEqual(processDiagnosis({ killed: true }).tags, ["killed"]);
+});
+test("rejection fingerprints omit private paths and messages", () => {
+	const stderr = "Vite private Rolldown WARNING node";
+	assert.throws(() => checkDiagnostics(stderr));
+	assert.deepEqual(processDiagnosis({ stderr }).lines, [
+		{
+			length: stderr.length,
+			sha256: hash(stderr),
+			words: ["vite", "rolldown", "warning", "node"],
+		},
+	]);
+	const paths = [
+		spec,
+		"tests/check-dist.spec.ts",
+		"tests/exec.spec.ts",
+		"tests/private.spec.ts",
+	];
+	const summary = reportDiagnosis({
+		numFailedTests: 4,
+		numTotalTests: "private",
+		testResults: paths.map((path) => ({
+			name: `/work/${path}`,
+			message: "private EACCES",
+			assertionResults: [
+				{
+					status: "failed",
+					failureMessages: ["ETIMEDOUT ERR_MODULE_NOT_FOUND"],
+				},
+			],
+		})),
+	});
+	assert.deepEqual(summary.categories, {
+		"check-dist": 1,
+		exec: 1,
+		inRange: 1,
+		other: 1,
+	});
+	assert.deepEqual(summary.otherFiles, [hash("tests/private.spec.ts")]);
+	assert.equal(summary.suiteErrors, 4);
+	assert.equal(summary.counts.numFailedTests, 4);
+	assert.deepEqual(
+		new Set(summary.tags),
+		new Set(["missing-module", "timeout", "write-permission"]),
+	);
+	assert.ok(!JSON.stringify(summary).includes("private"));
 });
 test("report rejection identifies the first failed check", () => {
 	const r = fixture();

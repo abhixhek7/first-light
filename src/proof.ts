@@ -85,6 +85,10 @@ export function prepare(raw: string, s: Signal) {
 		augmented: `${s.spec.slice(0, end)}\n  ${test}${s.spec.slice(end)}`,
 	};
 }
+function ordinal(a: string, b: string) {
+	if (a === b) return 0;
+	return a < b ? -1 : 1;
+}
 const mount = (src: string, dst: string, rw = false) => [
 	"--mount",
 	`type=bind,src=${src},dst=${dst}${rw ? "" : ",readonly"}`,
@@ -124,9 +128,19 @@ function container(
 		"YARN_ENABLE_TELEMETRY=false",
 		"-e",
 		"YARN_ENABLE_GLOBAL_CACHE=false",
+		...(installTmp
+			? []
+			: [
+					"-e",
+					"npm_config_offline=true",
+					"-e",
+					"npm_config_audit=false",
+					"-e",
+					"npm_config_fund=false",
+				]),
 		"-w",
 		"/work",
-		...mount(work, "/work", Boolean(installTmp)),
+		...mount(work, "/work", true),
 		...extra,
 		image,
 	];
@@ -194,7 +208,7 @@ async function snapshot(run: Run, root: string, clean: string, s: Signal) {
 		check((await readFile(join(clean, path), "utf8")) === text);
 }
 async function dependencies(work: string, clean: string) {
-	const mounts: string[] = [];
+	const mounts = new Map<string, string[]>();
 	for (const path of [
 		".pnp.cjs",
 		".pnp.loader.mjs",
@@ -217,7 +231,7 @@ async function dependencies(work: string, clean: string) {
 		const dst = join(clean, path);
 		if (stat.isDirectory()) await mkdir(dst, { recursive: true });
 		else await writeFile(dst, "", { flag: "a" });
-		mounts.push(...mount(src, `/work/${path}`));
+		mounts.set(path, mount(src, `/work/${path}`));
 	}
 	return mounts;
 }
@@ -293,33 +307,31 @@ async function trial(
 			"--reporter=json",
 			"--outputFile=/result/result.json",
 		],
-		options,
+		{ ...options, timeout: 355000 },
 	).then(
-		(r) => ({ ...r, code: 0 }),
+		(r) => ({ process: r, stderr: r.stderr, code: 0, valid: true }),
 		(e: unknown) => {
 			const r = object(e);
-			if (
-				!(
+			return {
+				code: 1,
+				valid:
 					r.code === 1 &&
 					!r.signal &&
 					!r.killed &&
-					typeof r.stdout === "string"
-				)
-			) {
-				console.error(JSON.stringify(processDiagnosis(r)));
-				check(false);
-			}
-			return { stdout: r.stdout, stderr: r.stderr, code: 1 };
+					typeof r.stdout === "string",
+				process: r,
+				stderr: r.stderr,
+			};
 		},
 	);
-	console.error(`exit=${result.code}`);
-	let stage = "diagnostics";
+	let stage = "report-file";
 	try {
-		console.error("check process diagnostics");
-		checkDiagnostics(result.stderr);
-		console.error("read isolated reporter file");
-		stage = "report-file";
 		const input = await readEvidence(dir);
+		console.error(JSON.stringify(reportDiagnosis(input)));
+		stage = "process";
+		check(result.valid);
+		stage = "diagnostics";
+		checkDiagnostics(result.stderr);
 		console.error("validate reporter outcome");
 		const row = report(input, result.code, failed, name, (category) => {
 			stage = category;
@@ -329,7 +341,9 @@ async function trial(
 		);
 		return row;
 	} catch (error) {
-		console.error(JSON.stringify({ stage, ...processDiagnosis(result) }));
+		console.error(
+			JSON.stringify({ stage, ...processDiagnosis(result.process) }),
+		);
 		throw error;
 	}
 }
@@ -357,6 +371,70 @@ const signatures: ReadonlyArray<readonly [string, RegExp]> = [
 		/pull access denied|failed to pull|manifest unknown|unable to find image/i,
 	],
 ];
+function suiteCategory(path: string) {
+	if (path === spec) return "inRange";
+	if (path === "tests/check-dist.spec.ts") return "check-dist";
+	if (/(?:^|\/)exec\.spec\.ts$/u.test(path)) return "exec";
+	return "other";
+}
+function inspectMessage(text: unknown, tags: Set<string>) {
+	if (typeof text !== "string") return;
+	for (const [tag, pattern] of signatures)
+		if (pattern.test(text)) tags.add(tag);
+}
+function inspectFailures(results: unknown, tags: Set<string>) {
+	if (!Array.isArray(results)) return false;
+	let failed = false;
+	for (const assertion of results) {
+		if (assertion?.status !== "failed") continue;
+		failed = true;
+		if (Array.isArray(assertion.failureMessages))
+			for (const message of assertion.failureMessages)
+				inspectMessage(message, tags);
+	}
+	return failed;
+}
+export function reportDiagnosis(input: unknown) {
+	const r = object(input);
+	const counts = Object.fromEntries(
+		[
+			"numTotalTests",
+			"numPassedTests",
+			"numFailedTests",
+			"numPendingTests",
+			"numTodoTests",
+			"numTotalTestSuites",
+			"numPassedTestSuites",
+			"numFailedTestSuites",
+			"numPendingTestSuites",
+		].map((k) => [k, Number.isSafeInteger(r[k]) ? r[k] : null]),
+	);
+	const categories = { "check-dist": 0, exec: 0, inRange: 0, other: 0 };
+	const tags = new Set<string>();
+	const otherFiles = new Set<string>();
+	let suiteErrors = 0;
+	for (const suite of Array.isArray(r.testResults) ? r.testResults : []) {
+		if (suite?.message) {
+			suiteErrors++;
+			inspectMessage(suite.message, tags);
+		}
+		const failed = inspectFailures(suite?.assertionResults, tags);
+		if (typeof suite?.name !== "string") continue;
+		if (!failed && !suite.message && suite.status !== "failed") continue;
+		const path = suite.name.replace(/^\/work\//u, "");
+		const category = suiteCategory(path);
+		categories[category]++;
+		if (category === "other" && otherFiles.size < 32)
+			otherFiles.add(hash(path));
+	}
+	return {
+		counts,
+		categories,
+		suiteErrors,
+		tags: [...tags],
+		otherFiles: [...otherFiles],
+	};
+}
 export function processDiagnosis(error: unknown) {
 	const r = (error ?? {}) as Record<string, unknown>;
 	const stdout = typeof r.stdout === "string" ? r.stdout : "";
@@ -369,7 +447,24 @@ export function processDiagnosis(error: unknown) {
 	if (r.code === 137) tags.push("resource-limit-suspected");
 	if (!tags.length)
 		tags.push(/warning/i.test(stderr) ? "unknown-warning" : "unknown");
-	return { tags, stdoutLength: stdout.length, stderrLength: stderr.length };
+	const keywords =
+		/\b(?:node|vite|rolldown|vitest|yarn|warning|experimentalwarning|deprecationwarning|deprecated|experimental|loader|plugin|bundle|EACCES|EPERM|EROFS|ENOENT|ETIMEDOUT|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|YN0056|YN0028)\b/gi;
+	const lines = stderr
+		.split(/\r?\n/u, 16)
+		.filter(Boolean)
+		.map((line) => ({
+			length: line.length,
+			sha256: hash(line),
+			words: Array.from(line.slice(0, 4096).matchAll(keywords), (m) =>
+				m[0].toLowerCase(),
+			).slice(0, 16),
+		}));
+	return {
+		tags,
+		stdoutLength: stdout.length,
+		stderrLength: stderr.length,
+		lines,
+	};
 }
 async function proof(raw: string, outcomes: string[]) {
 	console.error("acquire");
@@ -408,8 +503,12 @@ export async function runProof(
 			await rm(installTmp, { recursive: true, force: true });
 		}
 		console.error("dependencies");
-		await mkdir(join(clean, "node_modules"), { recursive: true });
 		const mounts = await dependencies(work, clean);
+		const layers = (await readdir(clean)).sort(ordinal).flatMap((entry) => {
+			check(!/[,"\r\n]/u.test(entry) && entry !== ".git");
+			if (entry === "node_modules" || mounts.has(entry)) return [];
+			return mount(join(clean, entry), `/work/${entry}`);
+		});
 		const variant = async (path: string, text: string, dest: string) => {
 			const src = join(root, path);
 			await writeFile(src, text, { flag: "wx" });
@@ -427,15 +526,19 @@ export async function runProof(
 		].entries()) {
 			console.error(trials[i]);
 			const dir = await mkdtemp(join(root, "result-"));
-			const args = container(user, clean, [
-				...mounts,
+			const backing = await mkdtemp(join(root, "trial-"));
+			const args = container(user, backing, [
+				...layers,
+				...[...mounts.values()].flat(),
 				"--tmpfs",
 				"/work/node_modules:rw,size=256m,mode=1777",
 				...overlays,
 				...mount(dir, "/result", true),
 			]);
 			outcomes[i] = `${trials[i]} — no accepted result`;
-			const row = await trial(run, args, dir, i === 3, p.name);
+			const row = await trial(run, args, dir, i === 3, p.name).finally(() =>
+				rm(backing, { recursive: true, force: true }),
+			);
 			runs.push(row);
 			outcomes[i] =
 				`${trials[i]} — ${row.passed} passed, ${row.failures} failed, ${row.skipped} skipped, ${row.todo} todo`;

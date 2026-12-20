@@ -32,7 +32,12 @@ export function validateReplacement(guard: string, text: string) {
 		guard === "  if (minimum >= maximum) {" &&
 			!/[\r\n\u2028\u2029]/u.test(text),
 	);
-	const line = text.replace(/^[ \t]+|[ \t]+$/g, "");
+	let start = 0;
+	let end = text.length;
+	while (text[start] === " " || text[start] === "\t") start++;
+	while (end > start && (text[end - 1] === " " || text[end - 1] === "\t"))
+		end--;
+	const line = text.slice(start, end);
 	requireValid(line === "if (minimum > maximum) {");
 	return guard.slice(0, guard.length - guard.trimStart().length) + line;
 }

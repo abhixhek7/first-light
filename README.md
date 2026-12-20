@@ -20,13 +20,15 @@ Keep automatic analysis off to avoid duplicate scans. The initial automatic scan
 
 ## Live probe
 
-Run `npm run probe -- --target PATH --tirion ABSOLUTE_EXE` from First Light. Use a separate clean ordinary target clone with trusted Git metadata, trusted Git on PATH and a trusted Tirion executable. Its HEAD must match the latest public main analysis with an OK gate. The probe checks `if (minimum >= maximum) {` and its exact throw statement on source lines 48 and 49. It requires line 62 of the reference to read “Throws an error if the minimum is greater than or equal to the maximum.” Both outcomes of the documented guard must be covered. That evidence permits a proposal but does not prove an assertion gap.
+Run `npm run probe -- --target PATH --tirion ABSOLUTE_EXE` from First Light. Use a separate clean ordinary target clone with trusted Git metadata and a trusted Tirion executable. Install trusted Git at `C:\Program Files\Git\cmd\git.exe` on Windows or `/usr/bin/git` on Linux. The probe does not use the caller’s PATH to locate Git. Its HEAD must match the latest public main analysis with an OK gate. The probe checks `if (minimum >= maximum) {` and its exact throw statement on source lines 48 and 49. It requires line 62 of the reference to read “Throws an error if the minimum is greater than or equal to the maximum.” Both outcomes of the documented guard must be covered. That evidence permits a proposal but does not prove an assertion gap.
 
 Sign in to Tirion’s `chatgpt` profile beforehand. No Sonar token or model API key is needed. Each CLI process gets an empty temporary working directory and selected operating system paths rather than inherited token variables. Profile directories remain accessible for local authentication. This is not an operating system sandbox. The selected contract, spec and coverage evidence go to the test author. Only the pinned source goes to the guard author. Neither agent has tools.
 
 The probe prints the proposal path under `.first-light` and saves Omega checkpoints alongside it. The proposal includes the Omega run ID. The probe refuses to reuse that run’s output directory. It neither edits nor executes target code.
 
 ## Stage 2 comparison
+
+The Linux proof runner requires trusted Git, tar and Docker executables on the fixed search path `/usr/bin:/bin`.
 
 On `main` in this entry repository, manually dispatch **Stage 2 proof** with the complete `proposal.json` as the `proposal` string. A stale target revision, analysis or signal stops the comparison. The driver uses the proposal as data and does not call Tirion. It installs the archived target once. Only the pinned Yarn install uses the Docker bridge. It uses an immutable lockfile and skips builds. Each full Vitest run gets a fresh container without network access, two workers at most, read-only source and dependencies, a private writable cache and a separate JSON result directory.
 

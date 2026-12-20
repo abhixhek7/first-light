@@ -69,6 +69,27 @@ function fixture(added = false, failed = false) {
 		],
 	};
 }
+test("report preserves UTF-16 identity order and duplicates", () => {
+	const r = fixture();
+	const suite = r.testResults[0];
+	assert.ok(suite);
+	const labels = ["\ue000", "é", "😀", "e\u0301", "é"];
+	r.testResults = labels.map((label) => ({
+		...suite,
+		name: `/work/${label}`,
+		assertionResults: [assertion(label)],
+	}));
+	r.numTotalTestSuites = r.numPassedTestSuites = labels.length;
+	r.numTotalTests = r.numPassedTests = labels.length;
+	r.numPendingTests = 0;
+	const result = report(r, 0, false, name);
+	const expected = ["e\u0301", "é", "é", "😀", "\ue000"];
+	assert.deepEqual(result.files, expected);
+	assert.deepEqual(
+		result.rows,
+		expected.map((s) => JSON.stringify([s, `inRange ${s}`, "passed"])),
+	);
+});
 test("only the new assertion distinguishes the sources across independent runs", () => {
 	const runs = [0, 1, 2, 3, 4].map((i) =>
 		report(fixture(i >= 2, i === 3), Number(i === 3), i === 3, name),
@@ -123,15 +144,20 @@ test("skip counters and full names must agree with assertions", () => {
 });
 test("process diagnostics expose only known tags and lengths", () => {
 	for (const [text, tag] of [
-		["EROFS", "permission"],
+		["EROFS", "read-only-filesystem"],
+		["EACCES", "write-permission"],
+		["ENOSPC", "disk-full"],
+		["no space left on device", "disk-full"],
+		["YN0056", "missing-cache"],
 		["MODULE_NOT_FOUND", "missing-module"],
 		["ENOENT", "missing-loader"],
-		["YN0009", "yarn-code"],
+		["YN0028", "lock-mismatch"],
+		["YN9999", "unknown"],
 		["invalid mount", "mount"],
 		["ECONNRESET", "network"],
 		["odd Warning", "unknown-warning"],
 		["ETIMEDOUT", "timeout"],
-		["ENOMEM", "resource-limit"],
+		["ENOMEM", "memory"],
 		["pull access denied", "container-pull"],
 		["unrecognized", "unknown"],
 	] as const) {

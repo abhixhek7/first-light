@@ -30,6 +30,10 @@ function mismatch(message: unknown) {
 		) && frames.every((line) => /^\s+at [^\r\n]+$/.test(line))
 	);
 }
+function ordinal(a: string, b: string) {
+	if (a === b) return 0;
+	return a < b ? -1 : 1;
+}
 function identity(path: string, name: string, status: string) {
 	return JSON.stringify([path, name, status]);
 }
@@ -143,8 +147,8 @@ export function report(
 	return {
 		suites: r.numTotalTestSuites,
 		pendingSuites: r.numPendingTestSuites,
-		rows: rows.sort(),
-		files: files.sort(),
+		rows: rows.sort(ordinal),
+		files: files.sort(ordinal),
 		passed,
 		failures,
 		skipped,
@@ -164,7 +168,7 @@ export function compare(runs: ReturnType<typeof report>[], name: string) {
 			run.suites === base.suites &&
 				run.pendingSuites === base.pendingSuites &&
 				JSON.stringify(run.files) === JSON.stringify(base.files) &&
-				JSON.stringify(run.rows) === JSON.stringify(expected.sort()),
+				JSON.stringify(run.rows) === JSON.stringify(expected.sort(ordinal)),
 		);
 		if (i === 4) check(JSON.stringify(run) === JSON.stringify(runs[2]));
 		return {

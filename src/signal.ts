@@ -64,10 +64,18 @@ async function get(
 	return response.json();
 }
 
+const windows = process.platform === "win32";
+const gitBinary = windows
+	? String.raw`C:\Program Files\Git\cmd\git.exe`
+	: "/usr/bin/git";
+const gitPath = windows
+	? String.raw`C:\Program Files\Git\cmd;C:\Windows\System32`
+	: "/usr/bin:/bin";
+
 function checkout(target: string) {
 	const git = (...args: string[]) =>
 		execFileSync(
-			"git",
+			gitBinary,
 			[
 				"-C",
 				target,
@@ -85,7 +93,7 @@ function checkout(target: string) {
 				maxBuffer: 1024 * 1024,
 				stdio: ["ignore", "pipe", "pipe"],
 				env: {
-					PATH: process.env.PATH,
+					PATH: gitPath,
 					SystemRoot: process.env.SystemRoot,
 					GIT_CONFIG_NOSYSTEM: "1",
 					GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",

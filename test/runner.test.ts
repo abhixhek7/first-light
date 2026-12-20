@@ -5,6 +5,7 @@ import {
 	readFile,
 	readdir,
 	realpath,
+	stat,
 	writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -72,11 +73,11 @@ const mount = (src: string, dst: string, writable = false) => [
 	"--mount",
 	`type=bind,src=${src},dst=${dst}${writable ? "" : ",readonly"}`,
 ];
-const prefix = (install: boolean) => [
+const prefix = (installTmp?: string) => [
 	"run",
 	"--rm",
 	"--network",
-	install ? "bridge" : "none",
+	installTmp ? "bridge" : "none",
 	"--read-only",
 	"--cap-drop",
 	"ALL",
@@ -90,8 +91,9 @@ const prefix = (install: boolean) => [
 	"5g",
 	"--cpus",
 	"2",
-	"--tmpfs",
-	"/tmp:rw,size=512m,mode=1777",
+	...(installTmp
+		? mount(installTmp, "/tmp", true)
+		: ["--tmpfs", "/tmp:rw,size=512m,mode=1777"]),
 	"-e",
 	"HOME=/tmp",
 	"-e",
@@ -116,7 +118,7 @@ function harness(mode: Mode) {
 	let root = "";
 	const run: Parameters<typeof runProof>[3] = async (cmd, args, opts) => {
 		commands.push(cmd);
-		const env = { PATH: process.env.PATH };
+		const env = { PATH: "/usr/bin:/bin" };
 		const ok = { stdout: "", stderr: "" };
 		if (cmd === "git") {
 			assert.deepEqual(opts.env, {
@@ -164,9 +166,18 @@ function harness(mode: Mode) {
 			return ok;
 		}
 		assert.equal(cmd, "docker");
+		const installTmp = join(root, "install-tmp");
 		if (commands.length === 4) {
+			assert.equal(await realpath(installTmp), installTmp);
+			assert.deepEqual(await readdir(installTmp), []);
+			if (process.getuid) {
+				const info = await stat(installTmp);
+				assert.equal(info.uid, process.getuid());
+				assert.equal(info.mode & 0o777, 0o700);
+			}
+			await writeFile(join(installTmp, "mirror"), "temporary");
 			assert.deepEqual(args, [
-				...prefix(true),
+				...prefix(installTmp),
 				...mount(work, "/work", true),
 				...node,
 				"install",
@@ -177,6 +188,7 @@ function harness(mode: Mode) {
 			await writeFile(join(work, ".pnp.cjs"), "dependencies");
 			return ok;
 		}
+		await assert.rejects(access(installTmp), { code: "ENOENT" });
 		const i = dirs.size,
 			mutant = i === 1 || i === 3,
 			added = i >= 2;
@@ -188,7 +200,7 @@ function harness(mode: Mode) {
 		assert.deepEqual(await readdir(dir), []);
 		dirs.add(dir);
 		assert.deepEqual(args, [
-			...prefix(false),
+			...prefix(),
 			...mount(clean, "/work"),
 			...mount(join(work, ".pnp.cjs"), "/work/.pnp.cjs"),
 			...mount(join(work, ".yarn/cache"), "/work/.yarn/cache"),

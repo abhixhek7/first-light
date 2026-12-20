@@ -93,13 +93,13 @@ function container(
 	user: string,
 	work: string,
 	extra: string[],
-	install = false,
+	installTmp?: string,
 ) {
 	return [
 		"run",
 		"--rm",
 		"--network",
-		install ? "bridge" : "none",
+		installTmp ? "bridge" : "none",
 		"--read-only",
 		"--cap-drop",
 		"ALL",
@@ -113,8 +113,9 @@ function container(
 		"5g",
 		"--cpus",
 		"2",
-		"--tmpfs",
-		"/tmp:rw,size=512m,mode=1777",
+		...(installTmp
+			? mount(installTmp, "/tmp", true)
+			: ["--tmpfs", "/tmp:rw,size=512m,mode=1777"]),
 		"-e",
 		"HOME=/tmp",
 		"-e",
@@ -125,7 +126,7 @@ function container(
 		"YARN_ENABLE_GLOBAL_CACHE=false",
 		"-w",
 		"/work",
-		...mount(work, "/work", install),
+		...mount(work, "/work", Boolean(installTmp)),
 		...extra,
 		image,
 	];
@@ -134,7 +135,7 @@ const options = {
 	timeout: 300000,
 	maxBuffer: 32 * 1024 * 1024,
 	encoding: "utf8" as const,
-	env: { PATH: process.env.PATH },
+	env: { PATH: "/usr/bin:/bin" },
 };
 type Run = (
 	cmd: string,
@@ -151,12 +152,18 @@ const git = (run: Run, ...args: string[]) =>
 			GIT_CONFIG_NOSYSTEM: "1",
 		},
 	});
-async function install(run: Run, user: string, work: string, digest: string) {
+async function install(
+	run: Run,
+	user: string,
+	work: string,
+	digest: string,
+	installTmp: string,
+) {
 	check(hash(await readFile(join(work, yarn))) === digest);
 	await run(
 		"docker",
 		[
-			...container(user, work, [], true),
+			...container(user, work, [], installTmp),
 			"node",
 			yarn,
 			"install",
@@ -327,20 +334,24 @@ async function trial(
 	}
 }
 const signatures: ReadonlyArray<readonly [string, RegExp]> = [
-	["permission", /EACCES|EPERM|EROFS|permission denied|read-only file system/i],
+	["write-permission", /EACCES|EPERM|permission denied/i],
+	["read-only-filesystem", /EROFS|read-only file system/i],
+	[
+		"missing-cache",
+		/\bYN0056\b|cache (?:entry (?:is )?)?(?:missing|not found)/i,
+	],
+	["disk-full", /ENOSPC|no space left/i],
+	["memory", /ENOMEM|out of memory|cannot allocate memory/i],
 	["missing-module", /MODULE_NOT_FOUND|cannot find (?:package|module)/i],
 	["missing-loader", /ENOENT|no such file or directory|loader not found/i],
-	["yarn-code", /\bYN\d{4}\b/],
+	["lock-mismatch", /\bYN0028\b|lockfile would have been modified/i],
 	["mount", /invalid mount|mount denied|mounts denied|bind source path/i],
 	[
 		"network",
-		/ENOTFOUND|EAI_AGAIN|ECONN(?:RESET|REFUSED)|network is unreachable/i,
+		/ENOTFOUND|EAI_AGAIN|ENETUNREACH|ECONN(?:RESET|REFUSED)|network is unreachable/i,
 	],
 	["timeout", /ETIMEDOUT|timed? ?out/i],
-	[
-		"resource-limit",
-		/ENOMEM|ENOSPC|out of memory|resource temporarily unavailable|maxbuffer/i,
-	],
+	["resource-limit", /resource temporarily unavailable|maxbuffer/i],
 	[
 		"container-pull",
 		/pull access denied|failed to pull|manifest unknown|unable to find image/i,
@@ -389,7 +400,13 @@ export async function runProof(
 		await snapshot(run, root, clean, s);
 		await cp(clean, work, { recursive: true });
 		console.error("install");
-		await install(run, user, work, digest);
+		const installTmp = join(root, "install-tmp");
+		await mkdir(installTmp, { mode: 0o700 });
+		try {
+			await install(run, user, work, digest, installTmp);
+		} finally {
+			await rm(installTmp, { recursive: true, force: true });
+		}
 		console.error("dependencies");
 		await mkdir(join(clean, "node_modules"), { recursive: true });
 		const mounts = await dependencies(work, clean);

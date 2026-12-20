@@ -65,7 +65,11 @@ test("only the documented comparison can change", () => {
 	const change = guard.replace(">=", ">");
 	assert.equal(validateReplacement(guard, change), change);
 	assert.equal(validateReplacement(guard, change.trim()), change);
+	assert.equal(validateReplacement(guard, `\t ${change} \t`), change);
 	for (const invalid of [
+		`\u00a0${change}`,
+		`${change}\v`,
+		`${change}\t extra()`,
 		guard,
 		`${change}\nextra()`,
 		`${change}\n`,

@@ -125,7 +125,7 @@ function container(
 			? mount(installTmp, "/tmp", true)
 			: ["--tmpfs", "/tmp:rw,size=512m,mode=1777"]),
 		"-e",
-		"HOME=/tmp",
+		installTmp ? "HOME=/tmp" : "HOME=/scratch",
 		"-e",
 		"YARN_ENABLE_SCRIPTS=false",
 		"-e",
@@ -135,6 +135,10 @@ function container(
 		...(installTmp
 			? []
 			: [
+					"-e",
+					"TMPDIR=/scratch",
+					"-e",
+					"XDG_CACHE_HOME=/scratch",
 					"-e",
 					"npm_config_offline=true",
 					"-e",
@@ -364,7 +368,12 @@ async function trial(
 		],
 		{ ...options, timeout: 355000 },
 	).then(
-		(r) => ({ process: r, stderr: r.stderr, code: 0, valid: true }),
+		(r) => ({
+			process: { ...r, code: 0 },
+			stderr: r.stderr,
+			code: 0,
+			valid: true,
+		}),
 		(e: unknown) => {
 			const r = object(e);
 			return {
@@ -401,7 +410,11 @@ async function trial(
 				`offline trial ${JSON.stringify(snippets(result.stderr, false))}`,
 			);
 		console.error(
-			JSON.stringify({ stage, ...processDiagnosis(result.process) }),
+			JSON.stringify({
+				stage,
+				...processDiagnosis(result.process),
+				...offlineDiagnosis(result.process),
+			}),
 		);
 		throw error;
 	}
@@ -494,6 +507,54 @@ export function reportDiagnosis(input: unknown) {
 		otherFiles: [...otherFiles],
 	};
 }
+const offlinePatterns: ReadonlyArray<readonly [string, RegExp]> = [
+	["EACCES", /\bEACCES\b/i],
+	["EPERM", /\bEPERM\b/i],
+	["EROFS", /\bEROFS\b/i],
+	["ENOENT", /\bENOENT\b/i],
+	["spawn", /\bspawn(?:Sync)?\b/i],
+	["open", /\bopen\b/i],
+	["mkdir", /\bmkdir\b/i],
+	["unlink", /\bunlink\b/i],
+	["copyfile", /\bcopyfile\b/i],
+	["xfs", /xfs-/i],
+	["tmp", /\/tmp\b/i],
+	["scratch", /\/scratch\b/i],
+	["root", /\/root\b/i],
+	["unplugged", /\.yarn\/unplugged\b/i],
+	["yarn-cache", /\.yarn\/cache\b/i],
+	["pnp", /\.pnp\b/i],
+	["postbuild", /\.scripts\/postbuild\.sh\b/i],
+	["js", /\.js\b/i],
+	["node_modules", /\bnode_modules\b/i],
+	["work", /\/work\b/i],
+	["cache", /\.cache\b/i],
+	["dist", /\/dist\b/i],
+	["config", /\.config\b/i],
+	["tsdown-dir", /\.tsdown\b/i],
+	["tsdown", /\btsdown\b/i],
+	["rolldown", /\brolldown\b/i],
+	["build", /\bbuild\b/i],
+	["vite", /\bvite\b/i],
+	["cwd", /\bcwd\b/i],
+	["git", /\.git\b/i],
+	["bash", /\bbash\b/i],
+];
+export function offlineDiagnosis(error: unknown) {
+	const r = object(error);
+	const fields = [r.stdout, r.stderr];
+	return {
+		exit: Number.isSafeInteger(r.code) ? r.code : null,
+		signal: Boolean(r.signal),
+		offlineTags: offlinePatterns
+			.filter(([, pattern]) =>
+				fields.some(
+					(field) => typeof field === "string" && pattern.test(field),
+				),
+			)
+			.map(([label]) => label),
+	};
+}
 export function processDiagnosis(error: unknown) {
 	const r = (error ?? {}) as Record<string, unknown>;
 	const stdout = typeof r.stdout === "string" ? r.stdout : "";
@@ -581,9 +642,11 @@ export async function runProof(
 		) => {
 			const dir = await mkdtemp(join(root, "result-"));
 			const backing = await mkdtemp(join(root, "trial-"));
+			const scratch = await mkdtemp(join(root, "scratch-"));
 			try {
 				return await action(
 					container(user, backing, [
+						...mount(scratch, "/scratch", true),
 						...layers,
 						...[...mounts.values()].flat(),
 						"--tmpfs",
@@ -594,7 +657,7 @@ export async function runProof(
 					dir,
 				);
 			} finally {
-				for (const path of [dir, backing])
+				for (const path of [scratch, dir, backing])
 					await rm(path, { recursive: true, force: true });
 			}
 		};
@@ -608,7 +671,7 @@ export async function runProof(
 							"node",
 							yarn,
 							command,
-							...(command === "pack" ? ["--out", "/tmp/package.tgz"] : []),
+							...(command === "pack" ? ["--out", "/result/package.tgz"] : []),
 						],
 						{ ...options, timeout: 120000 },
 					);
@@ -622,7 +685,7 @@ export async function runProof(
 								].slice(-4)
 							: [];
 					console.error(
-						`offline ${command} ${JSON.stringify({ tags: processDiagnosis(error).tags, lines })}`,
+						`offline ${command} ${JSON.stringify({ tags: processDiagnosis(error).tags, ...offlineDiagnosis(error), lines })}`,
 					);
 					throw error;
 				}

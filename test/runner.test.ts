@@ -95,7 +95,7 @@ const prefix = (installTmp?: string) => [
 		? mount(installTmp, "/tmp", true)
 		: ["--tmpfs", "/tmp:rw,size=512m,mode=1777"]),
 	"-e",
-	"HOME=/tmp",
+	installTmp ? "HOME=/tmp" : "HOME=/scratch",
 	"-e",
 	"YARN_ENABLE_SCRIPTS=false",
 	"-e",
@@ -105,6 +105,10 @@ const prefix = (installTmp?: string) => [
 	...(installTmp
 		? []
 		: [
+				"-e",
+				"TMPDIR=/scratch",
+				"-e",
+				"XDG_CACHE_HOME=/scratch",
 				"-e",
 				"npm_config_offline=true",
 				"-e",
@@ -137,6 +141,7 @@ type Mode =
 	| "stderr"
 	| "drift";
 function harness(mode: Mode) {
+	const scratches = new Set<string>();
 	const backings = new Set<string>();
 	const probes = new Set<string>();
 	const dirs = new Set<string>();
@@ -235,6 +240,23 @@ function harness(mode: Mode) {
 		assert.equal(backings.has(backing), false);
 		for (const previous of backings)
 			await assert.rejects(access(previous), { code: "ENOENT" });
+		const scratch = args
+			.find((arg) => arg.endsWith(",dst=/scratch"))
+			?.slice("type=bind,src=".length, -",dst=/scratch".length);
+		assert.ok(scratch);
+		assert.equal(dirname(scratch), root);
+		assert.equal(await realpath(scratch), scratch);
+		assert.ok(![dir, backing].includes(scratch));
+		assert.deepEqual(await readdir(scratch), []);
+		if (process.getuid) {
+			const info = await stat(scratch);
+			assert.equal(info.uid, process.getuid());
+			assert.equal(info.mode & 0o777, 0o700);
+		}
+		for (const previous of scratches)
+			await assert.rejects(access(previous), { code: "ENOENT" });
+		scratches.add(scratch);
+		await writeFile(join(scratch, "shim"), "temporary");
 		backings.add(backing);
 		await writeFile(join(backing, "index.js"), "generated");
 		const packFailure = mode === "pack" || mode === "build";
@@ -246,11 +268,14 @@ function harness(mode: Mode) {
 		}
 		assert.equal(opts.timeout, probe ? 120000 : 355000);
 		const probeArgs =
-			commands.length === 5 ? ["pack", "--out", "/tmp/package.tgz"] : ["build"];
+			commands.length === 5
+				? ["pack", "--out", "/result/package.tgz"]
+				: ["build"];
 		(probe ? probes : dirs).add(dir);
 		assert.deepEqual(args, [
 			...prefix(),
 			...mount(backing, "/work", true),
+			...mount(scratch, "/scratch", true),
 			...[
 				".scripts",
 				".yarn",
@@ -282,7 +307,7 @@ function harness(mode: Mode) {
 			if (commands.length === 5 && packFailure)
 				throw Object.assign(new Error("pack rejected"), ok, { code: 1 });
 			if (mode === "build")
-				throw Object.assign(new Error("build rejected"), ok, { code: 1 });
+				throw Object.assign(new Error("build rejected"), ok, { code: 126 });
 			return ok;
 		}
 		assert.equal(

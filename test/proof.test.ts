@@ -5,6 +5,7 @@ import {
 	snippets,
 	checkDiagnostics,
 	prepare,
+	offlineDiagnosis,
 	processDiagnosis,
 	reportDiagnosis,
 	readEvidence,
@@ -144,6 +145,36 @@ test("skip counters and full names must agree with assertions", () => {
 	a.fullName += " different";
 	assert.throws(() => report(r, 0, false, name));
 });
+test("offline diagnosis classifies both streams without quoting paths", () => {
+	for (const code of [126, 127]) {
+		assert.deepEqual(
+			offlineDiagnosis({
+				code,
+				stdout: "spawn /scratch/xfs-private/bash",
+				stderr: "EACCES /work/.scripts/postbuild.sh",
+			}),
+			{
+				exit: code,
+				signal: false,
+				offlineTags: [
+					"EACCES",
+					"spawn",
+					"xfs",
+					"scratch",
+					"postbuild",
+					"work",
+					"bash",
+				],
+			},
+		);
+	}
+	assert.deepEqual(offlineDiagnosis({ signal: "SIGTERM" }), {
+		exit: null,
+		signal: true,
+		offlineTags: [],
+	});
+});
+
 test("process diagnostics expose only known tags and lengths", () => {
 	for (const [text, tag] of [
 		["EROFS", "read-only-filesystem"],

@@ -1,0 +1,44 @@
+name: Stage 2 proof
+on:
+  workflow_dispatch:
+    inputs:
+      proposal:
+        description: Exact live proposal JSON
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'abhixhek7/first-light' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.16.0'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: abhixhek7/first-light-target
+          ref: main
+          path: .first-light/target
+          fetch-depth: 1
+          persist-credentials: false
+          set-safe-directory: false
+      - run: node src/proof.ts
+        env:
+          PROPOSAL: ${{ inputs.proposal }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('proof-evidence.json') != '' }}
+        with:
+          name: stage-2-evidence
+          path: proof-evidence.json
+          if-no-files-found: error
+          retention-days: 3

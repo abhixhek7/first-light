@@ -1,0 +1,260 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { compare, report, spec, title } from "../src/compare.ts";
+import {
+	checkDiagnostics,
+	prepare,
+	processDiagnosis,
+	readEvidence,
+} from "../src/proof.ts";
+import {
+	link,
+	mkdir,
+	mkdtemp,
+	rm,
+	symlink,
+	truncate,
+	writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { file } from "../src/signal.ts";
+
+const name = `inRange ${title}`;
+function assertion(
+	label: string,
+	status = "passed",
+	failureMessages: string[] = [],
+) {
+	return {
+		ancestorTitles: ["inRange"],
+		title: label,
+		fullName: `inRange ${label}`,
+		status,
+		failureMessages,
+	};
+}
+function fixture(added = false, failed = false) {
+	const assertions = [
+		assertion("existing"),
+		assertion("existing"),
+		assertion("later", "pending"),
+	];
+	if (added)
+		assertions.push(
+			assertion(
+				title,
+				failed ? "failed" : "passed",
+				failed ? ["expected [Function] to throw an error"] : [],
+			),
+		);
+	return {
+		success: !failed,
+		numFailedTestSuites: Number(failed),
+		numTotalTestSuites: 2,
+		numPassedTestSuites: failed ? 1 : 2,
+		numPendingTestSuites: 0,
+		numFailedTests: Number(failed),
+		numPendingTests: 1,
+		numTodoTests: 0,
+		numPassedTests: 2 + Number(added && !failed),
+		numTotalTests: assertions.length,
+		testResults: [
+			{
+				name: `/work/${spec}`,
+				message: "",
+				status: failed ? "failed" : "passed",
+				assertionResults: assertions,
+			},
+		],
+	};
+}
+test("only the new assertion distinguishes the sources across independent runs", () => {
+	const runs = [0, 1, 2, 3, 4].map((i) =>
+		report(fixture(i >= 2, i === 3), Number(i === 3), i === 3, name),
+	);
+	assert.deepEqual(
+		compare(runs, name).map((r) => r.delta),
+		[0, 0, 1, 1, 1],
+	);
+	for (const i of [0, 1, 2, 3, 4]) {
+		const changed = structuredClone(runs);
+		changed[i]?.rows.pop();
+		assert.throws(() => compare(changed, name));
+	}
+});
+test("wrong failure, inconsistent counters, suite error or exit mismatch is not evidence", () => {
+	const read = (r: ReturnType<typeof fixture>, exit = 1) =>
+		report(r, exit, true, name);
+	const r = fixture(true, true);
+	assert.throws(() => read(r, 0));
+	assert.throws(() => read({ ...r, numPassedTests: 0 }));
+	const suite = r.testResults[0];
+	assert.ok(suite);
+	suite.message = "collection failed";
+	assert.throws(() => read(r));
+	suite.message = "";
+	suite.assertionResults.at(-1)?.failureMessages.splice(0, 1, "timeout");
+	assert.throws(() => read(r));
+});
+test("Vitest assertion stacks are accepted only for the named mismatch", () => {
+	const r = fixture(true, true);
+	const a = r.testResults[0]?.assertionResults.at(-1);
+	assert.ok(a);
+	a.failureMessages = [
+		"AssertionError: expected [Function] to throw an error\n    at /work/src/math/inRange.spec.ts:100:5\n    at runTest (runner.js:42:1)",
+	];
+	assert.equal(report(r, 1, true, name).failures, 1);
+	assert.throws(() => report({ ...r, unhandledErrors: [{}] }, 1, true, name));
+	a.failureMessages[0] += "\nError: worker lost";
+	assert.throws(() => report(r, 1, true, name));
+});
+test("skip counters and full names must agree with assertions", () => {
+	const r = fixture();
+	const a = r.testResults[0]?.assertionResults.at(-1);
+	assert.ok(a);
+	a.status = "skipped";
+	a.title = "";
+	a.fullName = "inRange";
+	assert.equal(report(r, 0, false, name).skipped, 1);
+	assert.throws(() => report({ ...r, numPendingTests: 0 }, 0, false, name));
+	a.fullName += " different";
+	assert.throws(() => report(r, 0, false, name));
+});
+test("process diagnostics expose only known tags and lengths", () => {
+	for (const [text, tag] of [
+		["EROFS", "permission"],
+		["MODULE_NOT_FOUND", "missing-module"],
+		["ENOENT", "missing-loader"],
+		["YN0009", "yarn-code"],
+		["invalid mount", "mount"],
+		["ECONNRESET", "network"],
+		["odd Warning", "unknown-warning"],
+		["ETIMEDOUT", "timeout"],
+		["ENOMEM", "resource-limit"],
+		["pull access denied", "container-pull"],
+		["unrecognized", "unknown"],
+	] as const) {
+		const stderr = `${text} private detail`;
+		assert.deepEqual(processDiagnosis({ stderr, stdout: "secret" }), {
+			tags: [tag],
+			stderrLength: stderr.length,
+			stdoutLength: 6,
+		});
+	}
+	assert.deepEqual(processDiagnosis({ killed: true }).tags, ["killed"]);
+});
+test("report rejection identifies the first failed check", () => {
+	const r = fixture();
+	const suite = r.testResults[0];
+	assert.ok(suite);
+	suite.message = "private detail";
+	r.numTotalTests++;
+	let stage = "";
+	const read = () =>
+		report(r, 0, false, name, (tag) => {
+			stage = tag;
+		});
+	assert.throws(read);
+	assert.equal(stage, "suite-message");
+	suite.message = "";
+	assert.throws(read);
+	assert.equal(stage, "test-counters");
+});
+test("loader warnings do not mask infrastructure failures", () => {
+	const warning =
+		"(node:12) ExperimentalWarning: custom loaders are experimental\n(Use `node --trace-warnings ...` to show where the warning was created)\n";
+	checkDiagnostics(warning);
+	for (const error of [
+		"Unhandled Rejection",
+		"Worker exited",
+		"Error collecting tests",
+	]) {
+		assert.throws(() => checkDiagnostics(warning + error));
+	}
+});
+test("report evidence requires exactly one bounded regular JSON file", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "proof-test-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const dir = join(root, "trial");
+	await mkdir(dir);
+	const path = join(dir, "result.json");
+	const read = () => readEvidence(dir);
+	await assert.rejects(read);
+	await writeFile(path, "{}");
+	assert.deepEqual(await read(), {});
+	await writeFile(join(dir, "other"), "");
+	await assert.rejects(read);
+	await rm(join(dir, "other"));
+	await writeFile(path, "{bad}");
+	await assert.rejects(read);
+	await truncate(path, 32 * 1024 * 1024 + 1);
+	await assert.rejects(read);
+	await writeFile(path, "{}");
+	const outside = join(root, "outside");
+	await link(path, outside);
+	await assert.rejects(read);
+	await rm(path);
+	if (process.platform !== "win32") {
+		await symlink(outside, path);
+		await assert.rejects(read);
+		await rm(path);
+	}
+	await mkdir(path);
+	await assert.rejects(read);
+});
+test("prepare binds metadata and applies only the proposed lines", () => {
+	const guard = "  if (minimum >= maximum) {";
+	const s = {
+		sha: "3aef7aa1474296bb8cfc74ae96ce8add737d4c8c",
+		guard,
+		source: "\n".repeat(47) + guard,
+		contract: "",
+		spec: "describe('inRange', () => {\n});\n",
+		analysis: {
+			key: "analysis",
+			revision: "3aef7aa1474296bb8cfc74ae96ce8add737d4c8c",
+			date: "2026-01-01",
+		},
+		evidence: { line: 48, lineHits: 2, conditions: 2, coveredConditions: 2 },
+	};
+	const p = {
+		runId: "run",
+		targetSha: s.sha,
+		analysis: s.analysis,
+		evidence: s.evidence,
+		location: file,
+		gate: "OK",
+		decision: "withheld pending proof",
+		replacement: guard.replace(">=", ">"),
+		test: "it('rejects equal numeric bounds', () => { expect(() => inRange(1, 2, 2)).toThrow(); });",
+	};
+	const stale = {
+		...s,
+		sha: "1b061b0468303bf033ea8768f238496ea1324806",
+		analysis: {
+			...s.analysis,
+			revision: "1b061b0468303bf033ea8768f238496ea1324806",
+		},
+	};
+	assert.throws(() =>
+		prepare(
+			JSON.stringify({ ...p, targetSha: stale.sha, analysis: stale.analysis }),
+			stale,
+		),
+	);
+	const prepared = prepare(JSON.stringify(p), s);
+	assert.equal(prepared.source, s.source.replace(guard, p.replacement));
+	assert.equal(
+		prepared.augmented,
+		s.spec.replace("\n});", `\n  ${p.test}\n});`),
+	);
+	for (const change of [
+		{ location: spec },
+		{ replacement: guard },
+		{ analysis: {} },
+		{ extra: true },
+		{ test: "" },
+	])
+		assert.throws(() => prepare(JSON.stringify({ ...p, ...change }), s));
+});

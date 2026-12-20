@@ -11,8 +11,9 @@
     "recovery": "node src/cli.ts recovery",
     "resume": "node src/cli.ts resume",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/workflow.test.ts",
-    "coverage": "node --experimental-test-coverage --test-coverage-include=src/**/*.ts --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info --test test/workflow.test.ts",
+    "probe": "node src/live.ts",
+    "test": "node --test test/workflow.test.ts test/live.test.ts test/proof.test.ts test/runner.test.ts test/integration.test.ts",
+    "coverage": "node --experimental-test-coverage --test-coverage-include=src/**/*.ts --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info --test test/workflow.test.ts test/live.test.ts test/proof.test.ts test/runner.test.ts test/integration.test.ts",
     "lint": "biome lint .",
     "format": "biome format --write ."
   },

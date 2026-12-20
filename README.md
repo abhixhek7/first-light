@@ -18,9 +18,25 @@ On a push to this repository’s `main`, a fresh hosted runner scans the verifie
 
 Keep automatic analysis off to avoid duplicate scans. The initial automatic scan reported `NONE`, not a computed gate result. The CI scanner waits up to 300 seconds for the unchanged Sonar way gate (ID `9`). Before recording a pass, match the `main` analysis revision to the workflow SHA in `/api/project_analyses/search` for `abhixhek7_first-light`. Use that analysis key as `analysisId` in `/api/qualitygates/project_status` on sonarcloud.io and require `projectStatus.status` to be `OK`. A missing scan, revision match or gate result is not a pass. Even an `OK` result applies only to that main revision, not to a candidate PR.
 
+## Live probe
+
+Run `npm run probe -- --target PATH --tirion ABSOLUTE_EXE` from First Light. Use a separate clean ordinary target clone with trusted Git metadata, trusted Git on PATH and a trusted Tirion executable. Its HEAD must match the latest public main analysis with an OK gate. The probe checks `if (minimum >= maximum) {` and its exact throw statement on source lines 48 and 49. It requires line 62 of the reference to read “Throws an error if the minimum is greater than or equal to the maximum.” Both outcomes of the documented guard must be covered. That evidence permits a proposal but does not prove an assertion gap.
+
+Sign in to Tirion’s `chatgpt` profile beforehand. No Sonar token or model API key is needed. Each CLI process gets an empty temporary working directory and selected operating system paths rather than inherited token variables. Profile directories remain accessible for local authentication. This is not an operating system sandbox. The selected contract, spec and coverage evidence go to the test author. Only the pinned source goes to the guard author. Neither agent has tools.
+
+The probe prints the proposal path under `.first-light` and saves Omega checkpoints alongside it. The proposal includes the Omega run ID. The probe refuses to reuse that run’s output directory. It neither edits nor executes target code.
+
+## Stage 2 comparison
+
+On `main` in this entry repository, manually dispatch **Stage 2 proof** with the complete `proposal.json` as the `proposal` string. A stale target revision, analysis or signal stops the comparison. The driver uses the proposal as data and does not call Tirion. It installs the archived target once. Only the pinned Yarn install uses the Docker bridge. It uses an immutable lockfile and skips builds. Each full Vitest run gets a fresh container without network access, two workers at most, read-only source and dependencies, a private writable cache and a separate JSON result directory.
+
+The evidence rows cover the original suite on clean and mutated source, then the augmented suite on clean and mutated source, then an independent clean augmented rerun. Deltas are relative to the original clean suite. Inspect the run summary or download `stage-2-evidence` within three days. A missing artifact or failed job is not proof. A successful comparison supports only the proposed assertion for that target revision. It does not authorize a PR or establish readiness.
+
 ## Limitations
 
-The example uses invented evidence and fixed offline replies. It does not inspect the target, edit source, or call a live model. [Target CI](https://github.com/abhixhek7/first-light-target/actions/runs/50516242240) produced LCOV for commit `283cf76a6de0dc66d642385b1b89ef58a0efe768`. There is no live Sonar import or proof of a candidate yet. The example needs no credentials. Future scans, private analysis, and live model access need separate authorization and isolation from target code.
+The offline recovery example uses invented evidence and fixed replies to demonstrate checkpoint and resume behavior. It needs no credentials, does not inspect or edit the target, and calls neither Sonar nor a live model.
+
+Target `main` CI run `50651266963` analyzed the pinned target commit `3aef7aa1474296bb8cfc74ae96ce8add737d4c8c`. Sonar analysis `e49bb0d0-9d84-4345-a249-404e96aba04f` reported gate `OK` for that revision. The gate describes the target before any proposed change. It does not show that a proposed assertion catches the mutation. That requires a successful Stage 2 comparison on the same revision. No successful live comparison is reported here.
 
 ## Tool disclosures
 

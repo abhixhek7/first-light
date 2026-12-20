@@ -128,6 +128,8 @@ const tree = new Map([
 ]);
 type Mode =
 	| "success"
+	| "pack"
+	| "build"
 	| "digest"
 	| "exit"
 	| "interrupt"
@@ -136,6 +138,7 @@ type Mode =
 	| "drift";
 function harness(mode: Mode) {
 	const backings = new Set<string>();
+	const probes = new Set<string>();
 	const dirs = new Set<string>();
 	const commands: string[] = [];
 	let root = "";
@@ -166,6 +169,8 @@ function harness(mode: Mode) {
 			assert.equal(root, await realpath(root));
 			assert.deepEqual(args, [
 				...git,
+				"-c",
+				"tar.umask=0022",
 				"archive",
 				"--format=tar",
 				"-o",
@@ -178,7 +183,7 @@ function harness(mode: Mode) {
 		const clean = join(root, "clean"),
 			work = join(root, "install");
 		if (cmd === "tar") {
-			assert.deepEqual(args, ["-xf", join(root, "tree.tar"), "-C", clean]);
+			assert.deepEqual(args, ["-xpf", join(root, "tree.tar"), "-C", clean]);
 			for (const [path, text] of tree) {
 				await mkdir(dirname(join(clean, path)), { recursive: true });
 				await writeFile(
@@ -232,8 +237,17 @@ function harness(mode: Mode) {
 			await assert.rejects(access(previous), { code: "ENOENT" });
 		backings.add(backing);
 		await writeFile(join(backing, "index.js"), "generated");
-		assert.equal(opts.timeout, 355000);
-		dirs.add(dir);
+		const packFailure = mode === "pack" || mode === "build";
+		const probe =
+			commands.length === 5 || (packFailure && commands.length === 6);
+		for (const prior of probes) {
+			assert.notEqual(dir, prior);
+			await assert.rejects(access(prior), { code: "ENOENT" });
+		}
+		assert.equal(opts.timeout, probe ? 120000 : 355000);
+		const probeArgs =
+			commands.length === 5 ? ["pack", "--out", "/tmp/package.tgz"] : ["build"];
+		(probe ? probes : dirs).add(dir);
 		assert.deepEqual(args, [
 			...prefix(),
 			...mount(backing, "/work", true),
@@ -253,13 +267,24 @@ function harness(mode: Mode) {
 			...(added ? mount(join(root, "augmented"), `/work/${spec}`) : []),
 			...mount(dir, "/result", true),
 			...node,
-			"vitest",
-			"run",
-			"--maxWorkers=2",
-			"--silent",
-			"--reporter=json",
-			"--outputFile=/result/result.json",
+			...(probe
+				? probeArgs
+				: [
+						"vitest",
+						"run",
+						"--maxWorkers=2",
+						"--silent",
+						"--reporter=json",
+						"--outputFile=/result/result.json",
+					]),
 		]);
+		if (probe) {
+			if (commands.length === 5 && packFailure)
+				throw Object.assign(new Error("pack rejected"), ok, { code: 1 });
+			if (mode === "build")
+				throw Object.assign(new Error("build rejected"), ok, { code: 1 });
+			return ok;
+		}
 		assert.equal(
 			await readFile(mutant ? join(root, "mutant") : join(clean, file), "utf8"),
 			mutant
@@ -295,6 +320,8 @@ function harness(mode: Mode) {
 for (const [mode, count] of [
 	["success", 5],
 	["digest", 0],
+	["pack", 0],
+	["build", 0],
 	["exit", 4],
 	["interrupt", 4],
 	["invalid", 1],
@@ -312,6 +339,7 @@ for (const [mode, count] of [
 			"123:456",
 			hash("tiny yarn"),
 		);
+		const packFailure = mode === "pack" || mode === "build";
 		if (mode === "success") {
 			const result = await proof;
 			assert.deepEqual(
@@ -324,10 +352,8 @@ for (const [mode, count] of [
 			);
 			assert.equal(result.runs[2]?.assertions, result.runs[4]?.assertions);
 		} else {
-			await assert.rejects(
-				proof,
-				mode === "invalid" ? SyntaxError : /Probe input rejected/,
-			);
+			const rejection = packFailure ? /pack rejected/ : /Probe input rejected/;
+			await assert.rejects(proof, mode === "invalid" ? SyntaxError : rejection);
 			if (mode === "exit" || mode === "interrupt" || mode === "invalid") {
 				assert.equal(
 					outcomes.at(-1),
@@ -336,11 +362,12 @@ for (const [mode, count] of [
 			}
 		}
 		assert.equal(h.dirs.size, count);
+		const dockerCount = packFailure ? 3 : count + 2;
 		assert.deepEqual(h.commands, [
 			"git",
 			"git",
 			"tar",
-			...Array<string>(mode === "digest" ? 0 : count + 1).fill("docker"),
+			...Array<string>(mode === "digest" ? 0 : dockerCount).fill("docker"),
 		]);
 		assert.ok(h.root());
 		await assert.rejects(access(h.root()), { code: "ENOENT" });

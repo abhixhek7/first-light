@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { compare, hash, report, spec, title } from "../src/compare.ts";
 import {
+	snippets,
 	checkDiagnostics,
 	prepare,
 	processDiagnosis,
@@ -221,6 +222,39 @@ test("rejection fingerprints omit private paths and messages", () => {
 		new Set(["missing-module", "timeout", "write-permission"]),
 	);
 	assert.ok(!JSON.stringify(summary).includes("private"));
+});
+test("offline snippets retain only bounded diagnostic words", () => {
+	const lines = [
+		"::warning::error",
+		"error KEY=vite",
+		"error https://example.test",
+		"error user@example.test",
+		"error\x1b]hidden",
+		`\x1b[31mError\x1b[0m permission denied /home/private/build ${"x".repeat(64)}`,
+	];
+	assert.deepEqual(snippets(lines.join("\n"), true), [
+		"error permission denied",
+	]);
+	assert.deepEqual(
+		snippets(
+			"Error: git executable missing C:\\private\\bash /work/.yarn/vite/build",
+			true,
+		),
+		["error git executable missing"],
+	);
+	assert.deepEqual(
+		snippets("Vite warning: optimizer dependencies outdated (private)", false),
+		["vite warning optimizer dependencies outdated"],
+	);
+	assert.deepEqual(snippets("error\x1b[2Jfailed\nerror\tdenied", true), []);
+	assert.deepEqual(
+		snippets("Vite CJS Node API deprecated\n".repeat(8), false),
+		Array<string>(4).fill("vite cjs node api deprecated"),
+	);
+	assert.deepEqual(
+		snippets(`failed pack\n${"archive entry\n".repeat(70)}`, true),
+		["failed pack"],
+	);
 });
 test("report rejection identifies the first failed check", () => {
 	const r = fixture();

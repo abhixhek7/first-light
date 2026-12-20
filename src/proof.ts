@@ -17,7 +17,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isDeepStrictEqual, promisify } from "node:util";
+import {
+	isDeepStrictEqual,
+	promisify,
+	stripVTControlCharacters,
+} from "node:util";
 import {
 	compare,
 	hash,
@@ -198,9 +202,18 @@ async function snapshot(run: Run, root: string, clean: string, s: Signal) {
 			.split("\0")
 			.every((e) => !e || /^100(?:644|755) blob [a-f0-9]{40}\t/.test(e)),
 	);
-	await git(run, "archive", "--format=tar", "-o", tar, s.sha);
+	await git(
+		run,
+		"-c",
+		"tar.umask=0022",
+		"archive",
+		"--format=tar",
+		"-o",
+		tar,
+		s.sha,
+	);
 	await mkdir(clean);
-	await run("tar", ["-xf", tar, "-C", clean], options);
+	await run("tar", ["-xpf", tar, "-C", clean], options);
 	for (const [path, text] of [
 		[file, s.source],
 		[spec, s.spec],
@@ -287,6 +300,48 @@ export function checkDiagnostics(stderr: unknown) {
 		);
 	}
 }
+export function snippets(value: unknown, packaging: boolean) {
+	if (typeof value !== "string") return [];
+	const text = packaging ? value.slice(-65536) : value.slice(0, 4096);
+	const lines = text.split("\n");
+	if (packaging && value.length > text.length) lines.shift();
+	const vocabulary =
+		/\b(?:error|warning|failed|cannot|not|found|missing|permission|denied|command|build|pack|prepack|postbuild\.sh|tsdown|vite|yarn|deprecated|deprecation|commonjs|cjs|esm|node|api|read-only|file|system|eacces|enoent|erofs|module|resolve|unsupported|plugin|config|git|bash|corepack|executable|tsc|binary|package|version|engine|workspace|install|load|cache|access|killed|write|mkdir|symlink|busy|exception|sourcemap|optimizer|dependency|dependencies|prebundling|include|browserslist|baseline-browser-mapping|data|outdated|old|months|update|latest|log|path)\b/gi;
+	const safe = (packaging ? lines : lines.slice(0, 4)).flatMap((raw) => {
+		if (raw.length > 1024) return [];
+		const plain = raw.replace(/^➤ /u, "");
+		const parts = plain.split("\x1b");
+		if (
+			parts.some(
+				(part, i) =>
+					/[^ -~]/.test(part) || (i > 0 && !/^\[[0-9;]*m/.test(part)),
+			)
+		)
+			return [];
+		const line = stripVTControlCharacters(plain).trimEnd();
+		if (
+			/[^\x20-\x7e]|::|##\[|@|=|:\/\/|token|password|credential|secret|bearer|authorization/i.test(
+				line,
+			)
+		)
+			return [];
+		if (
+			packaging &&
+			!/error|fail|denied|not found|missing|enoent|erofs|eacces/i.test(line)
+		)
+			return [];
+		const words = line
+			.split(/\s+/)
+			.filter(
+				(word) =>
+					word.length < 48 && !word.includes("/") && !word.includes("\\"),
+			)
+			.join(" ")
+			.match(vocabulary);
+		return words ? [words.slice(0, 20).join(" ").toLowerCase()] : [];
+	});
+	return safe.slice(-4);
+}
 async function trial(
 	run: Run,
 	args: string[],
@@ -341,6 +396,10 @@ async function trial(
 		);
 		return row;
 	} catch (error) {
+		if (result.valid)
+			console.error(
+				`offline trial ${JSON.stringify(snippets(result.stderr, false))}`,
+			);
 		console.error(
 			JSON.stringify({ stage, ...processDiagnosis(result.process) }),
 		);
@@ -516,6 +575,66 @@ export async function runProof(
 		};
 		const mutant = await variant("mutant", p.source, file),
 			augmented = await variant("augmented", p.augmented, spec);
+		const isolated = async <T>(
+			overlays: string[],
+			action: (args: string[], dir: string) => Promise<T>,
+		) => {
+			const dir = await mkdtemp(join(root, "result-"));
+			const backing = await mkdtemp(join(root, "trial-"));
+			try {
+				return await action(
+					container(user, backing, [
+						...layers,
+						...[...mounts.values()].flat(),
+						"--tmpfs",
+						"/work/node_modules:rw,size=256m,mode=1777",
+						...overlays,
+						...mount(dir, "/result", true),
+					]),
+					dir,
+				);
+			} finally {
+				for (const path of [dir, backing])
+					await rm(path, { recursive: true, force: true });
+			}
+		};
+		const probe = (command: "pack" | "build") =>
+			isolated([], async (args) => {
+				try {
+					await run(
+						"docker",
+						[
+							...args,
+							"node",
+							yarn,
+							command,
+							...(command === "pack" ? ["--out", "/tmp/package.tgz"] : []),
+						],
+						{ ...options, timeout: 120000 },
+					);
+				} catch (error) {
+					const r = object(error);
+					const lines =
+						r.code === 1 && !r.signal && !r.killed
+							? [
+									...snippets(r.stdout, true),
+									...snippets(r.stderr, true),
+								].slice(-4)
+							: [];
+					console.error(
+						`offline ${command} ${JSON.stringify({ tags: processDiagnosis(error).tags, lines })}`,
+					);
+					throw error;
+				}
+			});
+		try {
+			await probe("pack");
+		} catch (error) {
+			await probe("build").catch(() =>
+				console.error("offline build diagnostic failed"),
+			);
+			throw error;
+		}
 		const runs = [];
 		for (const [i, overlays] of [
 			[],
@@ -525,19 +644,9 @@ export async function runProof(
 			augmented,
 		].entries()) {
 			console.error(trials[i]);
-			const dir = await mkdtemp(join(root, "result-"));
-			const backing = await mkdtemp(join(root, "trial-"));
-			const args = container(user, backing, [
-				...layers,
-				...[...mounts.values()].flat(),
-				"--tmpfs",
-				"/work/node_modules:rw,size=256m,mode=1777",
-				...overlays,
-				...mount(dir, "/result", true),
-			]);
 			outcomes[i] = `${trials[i]} — no accepted result`;
-			const row = await trial(run, args, dir, i === 3, p.name).finally(() =>
-				rm(backing, { recursive: true, force: true }),
+			const row = await isolated(overlays, (args, dir) =>
+				trial(run, args, dir, i === 3, p.name),
 			);
 			runs.push(row);
 			outcomes[i] =

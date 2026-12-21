@@ -1,6 +1,13 @@
-import { mkdir, readdir, readFile, realpath, rmdir } from "node:fs/promises";
+import {
+	lstat,
+	mkdir,
+	readdir,
+	readFile,
+	realpath,
+	rmdir,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
 	AgentWorkflowRunner,
@@ -69,6 +76,7 @@ export async function probe(
 			isAbsolute(exe),
 	);
 	const target = await realpath(path);
+	requireValid(target === resolve(path));
 	requireValid(
 		outside(target, await realpath(".")) &&
 			outside(target, await realpath(tmpdir())),
@@ -76,34 +84,44 @@ export async function probe(
 	const signal = await acquire(target, phase);
 	phase("artifact setup");
 	await mkdir(artifacts, { recursive: true });
-	requireValid(outside(target, await realpath(artifacts)));
-	if (!resumeId)
-		return runWorkflow(
-			signal,
-			exe,
-			artifacts,
-			phase,
-			action === "--pause-after-author",
-		);
-	const dir = join(artifacts, `probe-${resumeId}`);
-	const resolved = await realpath(dir);
-	requireValid(
-		resolved === join(await realpath(artifacts), `probe-${resumeId}`),
-	);
-	phase("resume reservation");
-	const lock = join(dir, "resume.lock");
-	await mkdir(lock, { mode: 0o700 });
+	requireValid((await realpath(artifacts)) === resolve(artifacts));
+	requireValid(outside(target, resolve(artifacts)));
+	let lock: string | undefined;
+	async function reserve(dir: string) {
+		const candidate = join(dir, "resume.lock");
+		await mkdir(candidate, { mode: 0o700 });
+		lock = candidate;
+	}
 	try {
+		if (!resumeId)
+			return await runWorkflow(
+				signal,
+				exe,
+				artifacts,
+				phase,
+				action === "--pause-after-author",
+				reserve,
+			);
+		const dir = join(artifacts, `probe-${resumeId}`);
+		requireValid((await lstat(dir)).isDirectory());
+		phase("resume reservation");
+		await reserve(dir);
 		const names = await readdir(dir);
 		requireValid(!names.includes("proposal.json"));
-		return await runWorkflow(signal, exe, artifacts, phase, false, {
+		const files = names.filter((name) => /^checkpoint-\d+\.json$/.test(name));
+		const present = new Set(files);
+		requireValid(
+			files.length > 0 &&
+				files.every((_, i) => present.has(`checkpoint-${i + 1}.json`)),
+		);
+		return await runWorkflow(signal, exe, artifacts, phase, false, reserve, {
 			id: resumeId,
 			dir,
-			checkpoints: names.filter((name) => /^checkpoint-\d+\.json$/.test(name))
-				.length,
+			handoff: names.includes("handoff.json"),
+			checkpoints: files.length,
 		});
 	} finally {
-		await rmdir(lock);
+		if (lock) await rmdir(lock);
 	}
 }
 
@@ -145,7 +163,8 @@ async function runWorkflow(
 	artifacts: string,
 	phase: (name: string) => void,
 	pause: boolean,
-	resume?: { id: string; dir: string; checkpoints: number },
+	reserve: (dir: string) => Promise<void>,
+	resume?: { id: string; dir: string; checkpoints: number; handoff: boolean },
 ) {
 	let dir = resume?.dir;
 	let runId = resume?.id;
@@ -203,16 +222,26 @@ async function runWorkflow(
 				runId = event.workflowRunId;
 				const candidate = join(artifacts, `probe-${runId}`);
 				await mkdir(candidate, { mode: 0o700 });
+				await reserve(candidate);
 				dir = candidate;
 			}
 			phase("workflow");
 			if (event.kind !== "workflow.checkpointed") return;
 			phase("checkpoint");
 			requireValid(event.checkpoint);
-			await writeCheckpoint(join(dir, `checkpoint-${++checkpoints}.json`), {
+			const record = {
+				sequence: ++checkpoints,
+				originalId: runId,
+				identity,
+				test,
+				replacement,
 				runId: event.workflowRunId,
 				...(resume && { resumedFrom: resume.id }),
 				checkpoint: event.checkpoint,
+			};
+			await writeCheckpoint(join(dir, `checkpoint-${checkpoints}.json`), {
+				...record,
+				checksum: digest(record),
 			});
 			if (pause && event.checkpoint.nextNodeIds.includes("guard")) {
 				boundary = event.checkpoint;
@@ -223,39 +252,97 @@ async function runWorkflow(
 	let checkpoint: AgentWorkflowCheckpoint | undefined;
 	if (resume) {
 		phase("resume checkpoint");
-		const { record, checksum } = JSON.parse(
-			await readFile(join(resume.dir, "handoff.json"), "utf8"),
-		);
-		requireValid(
-			record &&
+		const load = async (name: string) => {
+			const path = join(resume.dir, name);
+			const info = await lstat(path);
+			requireValid(info.isFile() && info.size <= 16 * 1024 * 1024);
+			return JSON.parse(await readFile(path, "utf8"));
+		};
+		let legacy: AgentWorkflowCheckpoint | undefined;
+		if (resume.handoff) {
+			const { record, checksum } = await load("handoff.json");
+			requireValid(
 				checksum === digest(record) &&
-				record.runId === resume.id &&
-				record.identity === identity,
+					record.runId === resume.id &&
+					record.identity === identity,
+			);
+			legacy = record.checkpoint as AgentWorkflowCheckpoint;
+			requireValid(
+				legacy.phase === "after_superstep" &&
+					digest(legacy.nextNodeIds) === digest(["guard"]) &&
+					legacy.completedNodeIds.includes("author") &&
+					digest(legacy.state.input) === digest(input),
+			);
+			validateTest(record.test);
+			test = record.test;
+		}
+		const { checksum, ...record } = await load(
+			`checkpoint-${checkpoints}.json`,
 		);
 		checkpoint = record.checkpoint as AgentWorkflowCheckpoint;
-		requireValid(
-			checkpoint?.phase === "after_superstep" &&
-				checkpoint.nextNodeIds.length === 1 &&
-				checkpoint.nextNodeIds[0] === "guard" &&
-				checkpoint.completedNodeIds.includes("author") &&
-				digest(checkpoint.state.input) === digest(input),
-		);
-		requireValid(typeof record.test === "string");
-		validateTest(record.test);
-		test = record.test;
+		if (checksum === undefined) {
+			requireValid(
+				legacy &&
+					record.runId === resume.id &&
+					Object.keys(record).length === 2 &&
+					digest(checkpoint) === digest(legacy),
+			);
+		} else {
+			requireValid(
+				checksum === digest(record) &&
+					record.sequence === checkpoints &&
+					record.identity === identity &&
+					record.originalId === resume.id &&
+					typeof record.runId === "string" &&
+					validId(record.runId) &&
+					(record.runId === resume.id
+						? record.resumedFrom === undefined
+						: record.resumedFrom === resume.id),
+			);
+			requireValid(digest(checkpoint.state.input) === digest(input));
+			const authored = checkpoint.completedNodeIds.includes("author");
+			const guarded = checkpoint.completedNodeIds.includes("guard");
+			requireValid(
+				authored === (typeof record.test === "string") &&
+					guarded === (typeof record.replacement === "string") &&
+					(!legacy || test === record.test),
+			);
+			if (authored) validateTest(record.test);
+			test = record.test;
+			if (guarded) {
+				requireValid(
+					authored &&
+						((checkpoint.phase === "after_superstep" &&
+							digest(checkpoint.nextNodeIds) === digest(["proposal"])) ||
+							(checkpoint.completedNodeIds.includes("proposal") &&
+								checkpoint.nextNodeIds.length === 0 &&
+								(checkpoint.phase === "after_superstep" ||
+									checkpoint.phase === "finished"))),
+				);
+				replacement = validateReplacement(signal.guard, record.replacement);
+				attemptId = record.runId;
+			} else
+				requireValid(
+					checkpoint.phase === "after_superstep" &&
+						digest(checkpoint.nextNodeIds) ===
+							digest([authored ? "guard" : "author"]),
+				);
+		}
 	}
 	const run =
-		resume && checkpoint
-			? await runner.resume(
-					workflow,
-					{ input },
-					{ checkpoint, runId: resume.id },
-				)
-			: await runner.run(workflow, { input, drain: drain.signal });
+		replacement && resume
+			? undefined
+			: resume && checkpoint
+				? await runner.resume(
+						workflow,
+						{ input },
+						{ checkpoint, runId: resume.id },
+					)
+				: await runner.run(workflow, { input, drain: drain.signal });
 	if (pause) {
 		phase("paused handoff");
 		requireValid(
-			run.status === "waiting" &&
+			run?.status === "waiting" &&
 				run.id === runId &&
 				dir &&
 				boundary &&
@@ -268,11 +355,12 @@ async function runWorkflow(
 		return output;
 	}
 	requireValid(
-		run.status === "succeeded" &&
+		(run
+			? run.status === "succeeded" && attemptId === run.id
+			: resume && attemptId) &&
 			checkpoints &&
 			dir &&
 			runId &&
-			attemptId === run.id &&
 			test &&
 			replacement,
 	);

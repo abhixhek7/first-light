@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { fork, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import {
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	utimes,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -8,6 +17,119 @@ import { fileURLToPath } from "node:url";
 import { digest } from "../src/checkpoint.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+test("local commands inspect only validated recovery state", async (t) => {
+	const cwd = await mkdtemp(join(tmpdir(), "first-light-cli-"));
+	t.after(() => rm(cwd, { recursive: true, force: true }));
+	const root = join(cwd, ".first-light");
+	await mkdir(root);
+	function invoke(ok: boolean, ...args: string[]) {
+		const r = spawnSync(process.execPath, [cli, ...args], {
+			cwd,
+			encoding: "utf8",
+			timeout: 60000,
+		});
+		assert.ifError(r.error);
+		assert.equal(r.status, ok ? 0 : 1, r.stderr);
+		if (!ok) assert.doesNotMatch(r.stdout, /Offline fixture call:/);
+		return (ok ? r.stdout : r.stderr).trim();
+	}
+	assert.equal(invoke(true, "status"), "No local runs");
+	assert.equal(invoke(true, "runs"), "No local runs");
+	assert.match(invoke(true, "doctor"), /local Omega core loaded/);
+	assert.match(
+		invoke(false, "shift", "--live", "--target", ".", "--tirion", "relative"),
+		/ABSOLUTE_EXE/,
+	);
+	const shift = (ok: boolean, ...args: string[]) =>
+		invoke(ok, "shift", "--offline", ...args);
+	assert.equal(
+		shift(true, "--queue", "[]"),
+		"Offline queue empty. No run started.",
+	);
+	assert.equal(
+		shift(true, "--budget", "0"),
+		"Offline fixture budget exhausted. No run started.",
+	);
+	for (const args of [
+		["--queue", "[unknown]"],
+		["--queue", "[offline-recovery,offline-recovery]"],
+		["--queue", "[]", "--queue", "[]"],
+		["--queue"],
+		["--budget", "-1"],
+		["--queue", "[]", "--budget", "1.5"],
+		["--budget", "9007199254740992"],
+	])
+		assert.equal(shift(false, ...args), "Invalid offline shift options");
+	assert.deepEqual(await readdir(root), []);
+	const paused = shift(true, "--queue", "[offline-recovery]", "--budget", "1");
+	assert.match(paused, /budget exhausted/);
+	assert.deepEqual(paused.match(/Offline fixture call: \w+/g), [
+		"Offline fixture call: boundary",
+	]);
+	const pausedId = /Run ID: (\S+)/.exec(paused)?.[1];
+	assert.ok(pausedId);
+	const saved = JSON.parse(invoke(true, "verify", "--run-id", pausedId));
+	assert.deepEqual(saved.completedIds, ["signal", "boundary"]);
+	assert.equal(saved.next, "decision");
+	const resumed = invoke(true, "resume", "--run-id", pausedId);
+	assert.deepEqual(resumed.match(/Offline fixture call: \w+/g), [
+		"Offline fixture call: decision",
+	]);
+	for (const finished of [false, true]) {
+		const output = finished
+			? invoke(true, "shift", "--offline")
+			: invoke(true, "recovery");
+		const id = /Run ID: (\S+)/.exec(output)?.[1];
+		assert.ok(id);
+		const args = ["--run-id", id];
+		const expected = {
+			id,
+			mode: "offline",
+			phase: finished ? "finished" : "after_superstep",
+			completedCount: finished ? 4 : 2,
+			completedIds: finished
+				? ["signal", "boundary", "decision", "draft"]
+				: ["signal", "boundary"],
+			next: finished ? null : "decision",
+			proof: "pending",
+			pr: "pending",
+		};
+		for (const name of ["status", "verify", "report"])
+			assert.deepEqual(JSON.parse(invoke(true, name, ...args)), expected);
+		const artifact = join(root, `${id}.report.json`);
+		const bytes = await readFile(artifact, "utf8");
+		assert.deepEqual(JSON.parse(bytes), expected);
+		await rm(artifact);
+		await writeFile(`${artifact}.abandoned.tmp`, "unfinished");
+		invoke(true, "report", ...args);
+		assert.equal(await readFile(artifact, "utf8"), bytes);
+		assert.ok(invoke(true, "runs").split(/\r?\n/).includes(id));
+		const file = join(root, `${id}.json`);
+		const envelope = JSON.parse(await readFile(file, "utf8"));
+		envelope.record.checkpoint.completedNodeIds[0] = "untrusted";
+		for (const repairChecksum of [false, true]) {
+			if (repairChecksum) envelope.checksum = digest(envelope.record);
+			await writeFile(file, JSON.stringify(envelope));
+			assert.equal(
+				invoke(false, "verify", ...args),
+				"Invalid local checkpoint",
+			);
+		}
+	}
+	const live = "workflow_run_00000000-0000-4000-8000-000000000000";
+	const dir = join(root, `probe-${live}`);
+	await mkdir(dir);
+	for (const kind of ["handoff", "proposal"]) {
+		await writeFile(join(dir, `${kind}.json`), "not proof");
+		await utimes(dir, 2000000000, 2000000000);
+		assert.equal(invoke(true, "runs").split(/\r?\n/)[0], live);
+		assert.equal(
+			invoke(true, "status"),
+			`${live} live local ${kind}. Comparison not verified. PR readiness withheld.`,
+		);
+	}
+});
+
 test("a new process resumes the saved boundary without calling its agent again", async (t) => {
 	const cwd = await mkdtemp(join(tmpdir(), "first-light-"));
 	t.after(() => rm(cwd, { recursive: true, force: true }));
@@ -63,4 +185,86 @@ test("a new process resumes the saved boundary without calling its agent again",
 	assert.equal(finished.record.id, id);
 	assert.equal(finished.record.checkpoint.phase, "finished");
 	reject(/^Not a resumable recovery checkpoint$/);
+	assert.ok(
+		!(await readdir(join(cwd, ".first-light"))).includes(`${id}.json.lock`),
+	);
+});
+
+test("concurrent offline resume rejects the second decision worker", async (t) => {
+	const cwd = await mkdtemp(join(tmpdir(), "first-light-contention-"));
+	t.after(() => rm(cwd, { recursive: true, force: true }));
+	const run = (...args: string[]) =>
+		spawnSync(process.execPath, [cli, ...args], {
+			cwd,
+			encoding: "utf8",
+			timeout: 60000,
+		});
+	const paused = run("recovery");
+	assert.ifError(paused.error);
+	assert.equal(paused.status, 0, paused.stderr);
+	const id = /Run ID: (\S+)/.exec(paused.stdout)?.[1];
+	assert.ok(id);
+	const args = ["resume", "--run-id", id];
+	const preload = join(cwd, "hold.cjs");
+	await writeFile(
+		preload,
+		`
+const fs = require('node:fs/promises');
+const rename = fs.rename;
+let held = false;
+fs.rename = async (src, dst) => {
+  if (!held && dst === '.first-light/' + process.argv.at(-1) + '.json') {
+    held = true;
+    const release = new Promise(resolve => process.once('message', resolve));
+    process.send('held');
+    await release;
+    process.disconnect();
+  }
+  return rename(src, dst);
+};
+require('node:module').syncBuiltinESMExports();
+`,
+	);
+	const first = fork(cli, args, {
+		cwd,
+		execArgv: ["--require", preload],
+		silent: true,
+		timeout: 120000,
+	});
+	let stdout = "";
+	first.stdout?.on("data", (chunk) => {
+		stdout += chunk;
+	});
+	const closed = once(first, "close");
+	try {
+		assert.deepEqual(
+			await Promise.race([once(first, "message").then(([msg]) => msg), closed]),
+			"held",
+		);
+		const other = run(...args);
+		assert.ifError(other.error);
+		assert.equal(other.status, 1);
+		assert.equal(other.stderr.trim(), "Resume lock already exists");
+		assert.doesNotMatch(other.stdout, /Offline fixture call:/);
+		first.send("release");
+		assert.deepEqual(await closed, [0, null]);
+	} finally {
+		if (first.exitCode === null && first.signalCode === null) first.kill();
+		await closed;
+	}
+	assert.deepEqual(stdout.match(/Offline fixture call: \w+/g), [
+		"Offline fixture call: decision",
+	]);
+	const verified = run("verify", "--run-id", id);
+	assert.ifError(verified.error);
+	assert.equal(verified.status, 0, verified.stderr);
+	assert.deepEqual(JSON.parse(verified.stdout).completedIds, [
+		"signal",
+		"boundary",
+		"decision",
+		"draft",
+	]);
+	assert.ok(
+		!(await readdir(join(cwd, ".first-light"))).includes(`${id}.json.lock`),
+	);
 });

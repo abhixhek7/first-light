@@ -4,7 +4,7 @@ import child, {
 	type SpawnSyncOptionsWithStringEncoding,
 } from "node:child_process";
 import { existsSync } from "node:fs";
-import {
+import fs, {
 	mkdir,
 	mkdtemp,
 	readFile,
@@ -356,6 +356,60 @@ test("offline Omega workflow writes bound proposal and durable checkpoints", asy
 		assert.ok(Array.isArray(saved.checkpoint.nextNodeIds));
 	}
 });
+
+// Mocked integrations only. Fail after the real rename, not before the write.
+for (const corrupt of [false, true]) {
+	test(`mocked regular live checkpoint recovery, corrupt latest ${corrupt}`, async (t) => {
+		const f = await workflow(t, "none");
+		const rename = fs.rename;
+		let stop = 2;
+		const interrupt = t.mock.method(
+			fs,
+			"rename",
+			async (...paths: Parameters<typeof rename>) => {
+				await rename(...paths);
+				if (String(paths[1]).endsWith(`checkpoint-${stop}.json`)) {
+					assert.ok(existsSync(join(dirname(String(paths[1])), "resume.lock")));
+					throw Error("Mock interruption after commit");
+				}
+			},
+		);
+		syncBuiltinESMExports();
+		t.after(() => {
+			interrupt.mock.restore();
+			syncBuiltinESMExports();
+		});
+		await assert.rejects(f.run());
+		const [name] = await readdir(f.artifacts);
+		assert.ok(name);
+		const dir = join(f.artifacts, name);
+		const id = name.slice("probe-".length);
+		assert.ok(!existsSync(join(dir, "handoff.json")));
+		assert.equal(f.calls.length, 1);
+		if (corrupt) {
+			const path = join(dir, "checkpoint-2.json");
+			const saved = await readJson(path);
+			await writeFile(path, JSON.stringify({ ...saved, checksum: "invalid" }));
+			await assert.rejects(f.run("--resume", id));
+			assert.equal(f.calls.length, 1);
+			return;
+		}
+		stop = 3;
+		await assert.rejects(f.run("--resume", id));
+		const saved = await readJson(join(dir, "checkpoint-3.json"));
+		assert.notEqual(saved.runId, id);
+		assert.equal(saved.resumedFrom, id);
+		assert.equal(saved.replacement, replacement);
+		assert.equal(f.calls.length, 2);
+		assert.ok(!existsSync(join(dir, "proposal.json")));
+		const proposal = await readJson(await f.run("--resume", id));
+		assert.equal(proposal.runId, id);
+		assert.equal(proposal.test, assertion);
+		assert.equal(proposal.replacement, replacement);
+		assert.equal(f.calls.length, 2);
+		assert.equal(f.requests(), 12);
+	});
+}
 
 test("Omega resumes the live graph from saved author output without recalling the author", async (t) => {
 	const f = await workflow(t, "none");

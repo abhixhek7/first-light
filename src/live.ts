@@ -1,4 +1,4 @@
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -11,7 +11,9 @@ import {
 	inputStep,
 	outputStep,
 	type AgentSpec,
+	type AgentWorkflowCheckpoint,
 } from "@future-agi/omega-core";
+import { digest, writeCheckpoint } from "./checkpoint.ts";
 import { acquire, file, requireValid } from "./signal.ts";
 import { provider } from "./tirion.ts";
 
@@ -52,9 +54,14 @@ export async function probe(
 	phase: (name: string) => void,
 	artifacts = ".first-light",
 ) {
-	const [flag, path, option, exe] = args;
+	const [flag, path, option, exe, action, resumeId] = args;
 	requireValid(
-		args.length === 4 &&
+		(args.length === 4 ||
+			(args.length === 5 && action === "--pause-after-author") ||
+			(args.length === 6 &&
+				action === "--resume" &&
+				resumeId &&
+				validId(resumeId))) &&
 			flag === "--target" &&
 			path &&
 			option === "--tirion" &&
@@ -70,7 +77,38 @@ export async function probe(
 	phase("artifact setup");
 	await mkdir(artifacts, { recursive: true });
 	requireValid(outside(target, await realpath(artifacts)));
-	return runWorkflow(signal, exe, artifacts, phase);
+	if (!resumeId)
+		return runWorkflow(
+			signal,
+			exe,
+			artifacts,
+			phase,
+			action === "--pause-after-author",
+		);
+	const dir = join(artifacts, `probe-${resumeId}`);
+	const resolved = await realpath(dir);
+	requireValid(
+		resolved === join(await realpath(artifacts), `probe-${resumeId}`),
+	);
+	phase("resume reservation");
+	const lock = join(dir, "resume.lock");
+	await mkdir(lock, { mode: 0o700 });
+	try {
+		const names = await readdir(dir);
+		requireValid(!names.includes("proposal.json"));
+		return await runWorkflow(signal, exe, artifacts, phase, false, {
+			id: resumeId,
+			dir,
+			checkpoints: names.filter((name) => /^checkpoint-\d+\.json$/.test(name))
+				.length,
+		});
+	} finally {
+		await rmdir(lock);
+	}
+}
+
+function validId(id: string) {
+	return /^workflow_run_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
 }
 
 function workflowFor(modelId: string) {
@@ -106,9 +144,12 @@ async function runWorkflow(
 	exe: string,
 	artifacts: string,
 	phase: (name: string) => void,
+	pause: boolean,
+	resume?: { id: string; dir: string; checkpoints: number },
 ) {
-	let dir: string | undefined;
-	let runId: string | undefined;
+	let dir = resume?.dir;
+	let runId = resume?.id;
+	let attemptId: string | undefined;
 	let test: string | undefined;
 	let replacement: string | undefined;
 	let agentFailure: string | undefined;
@@ -131,19 +172,32 @@ async function runWorkflow(
 		},
 	);
 	const { workflow, agents } = workflowFor(model.id);
+	const input = {
+		author: {
+			contract: signal.contract,
+			spec: signal.spec,
+			evidence: signal.evidence,
+			file,
+		},
+		source: signal.source,
+	};
+	const identity = digest({ workflow, agents, signal, exe });
+	const drain = new AbortController();
+	let boundary: AgentWorkflowCheckpoint | undefined;
 	const runtime = new OmegaRuntime({
 		providers: new ProviderRegistry().register(model),
 	});
-	let checkpoints = 0;
+	let checkpoints = resume?.checkpoints ?? 0;
 	const runner = new AgentWorkflowRunner({
 		runtime,
 		agents,
 		async onEvent(event) {
 			if (agentFailure) throw Error("Agent handoff failed");
 			requireValid(
-				typeof event.workflowRunId === "string" &&
-					/^[\w-]{1,128}$/.test(event.workflowRunId),
+				typeof event.workflowRunId === "string" && validId(event.workflowRunId),
 			);
+			attemptId ??= event.workflowRunId;
+			requireValid(attemptId === event.workflowRunId);
 			if (!dir) {
 				phase("run directory reservation");
 				runId = event.workflowRunId;
@@ -152,56 +206,89 @@ async function runWorkflow(
 				dir = candidate;
 			}
 			phase("workflow");
-			requireValid(event.workflowRunId === runId);
 			if (event.kind !== "workflow.checkpointed") return;
 			phase("checkpoint");
 			requireValid(event.checkpoint);
-			await writeFile(
-				join(dir, `checkpoint-${++checkpoints}.json`),
-				JSON.stringify({
-					runId: event.workflowRunId,
-					checkpoint: event.checkpoint,
-				}),
-				{ flag: "wx", mode: 0o600 },
-			);
+			await writeCheckpoint(join(dir, `checkpoint-${++checkpoints}.json`), {
+				runId: event.workflowRunId,
+				...(resume && { resumedFrom: resume.id }),
+				checkpoint: event.checkpoint,
+			});
+			if (pause && event.checkpoint.nextNodeIds.includes("guard")) {
+				boundary = event.checkpoint;
+				drain.abort();
+			}
 		},
 	});
-	const run = await runner.run(workflow, {
-		input: {
-			author: {
-				contract: signal.contract,
-				spec: signal.spec,
-				evidence: signal.evidence,
-				file,
-			},
-			source: signal.source,
-		},
-	});
+	let checkpoint: AgentWorkflowCheckpoint | undefined;
+	if (resume) {
+		phase("resume checkpoint");
+		const { record, checksum } = JSON.parse(
+			await readFile(join(resume.dir, "handoff.json"), "utf8"),
+		);
+		requireValid(
+			record &&
+				checksum === digest(record) &&
+				record.runId === resume.id &&
+				record.identity === identity,
+		);
+		checkpoint = record.checkpoint as AgentWorkflowCheckpoint;
+		requireValid(
+			checkpoint?.phase === "after_superstep" &&
+				checkpoint.nextNodeIds.length === 1 &&
+				checkpoint.nextNodeIds[0] === "guard" &&
+				checkpoint.completedNodeIds.includes("author") &&
+				digest(checkpoint.state.input) === digest(input),
+		);
+		requireValid(typeof record.test === "string");
+		validateTest(record.test);
+		test = record.test;
+	}
+	const run =
+		resume && checkpoint
+			? await runner.resume(
+					workflow,
+					{ input },
+					{ checkpoint, runId: resume.id },
+				)
+			: await runner.run(workflow, { input, drain: drain.signal });
+	if (pause) {
+		phase("paused handoff");
+		requireValid(
+			run.status === "waiting" &&
+				run.id === runId &&
+				dir &&
+				boundary &&
+				test &&
+				!replacement,
+		);
+		const record = { runId, identity, checkpoint: boundary, test };
+		const output = join(dir, "handoff.json");
+		await writeCheckpoint(output, { record, checksum: digest(record) });
+		return output;
+	}
 	requireValid(
 		run.status === "succeeded" &&
 			checkpoints &&
 			dir &&
-			runId === run.id &&
+			runId &&
+			attemptId === run.id &&
 			test &&
 			replacement,
 	);
 	phase("proposal");
 	const output = join(dir, "proposal.json");
-	await writeFile(
-		output,
-		JSON.stringify({
-			runId,
-			targetSha: signal.sha,
-			analysis: signal.analysis,
-			location: file,
-			evidence: signal.evidence,
-			gate: "OK",
-			test,
-			replacement,
-			decision: "withheld pending proof",
-		}),
-		{ flag: "wx", mode: 0o600 },
-	);
+	await writeCheckpoint(output, {
+		runId,
+		targetSha: signal.sha,
+		analysis: signal.analysis,
+		location: file,
+		evidence: signal.evidence,
+		gate: "OK",
+		test,
+		replacement,
+		decision: "withheld pending proof",
+	});
 	return output;
 }
 

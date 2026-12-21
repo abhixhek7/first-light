@@ -5,6 +5,16 @@ import type { Signal } from "./workflow.ts";
 
 export const digest = (value: unknown) =>
 	createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+export async function writeCheckpoint(file: string, value: unknown) {
+	const tmp = `${file}.${randomUUID()}.tmp`;
+	try {
+		await writeFile(tmp, JSON.stringify(value), { flag: "wx", mode: 0o600 });
+		await rename(tmp, file);
+	} finally {
+		await rm(tmp, { force: true });
+	}
+}
 function path(id: string) {
 	if (!/^workflow_run_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))
 		throw Error("Invalid run ID");
@@ -22,16 +32,7 @@ export async function save(
 		throw Error("Checkpoint input mismatch");
 	const record = { id, graph, input: digest(input), checkpoint };
 	await mkdir(".first-light", { recursive: true });
-	const tmp = `${file}.${randomUUID()}.tmp`;
-	try {
-		await writeFile(tmp, JSON.stringify({ record, checksum: digest(record) }), {
-			flag: "wx",
-			mode: 0o600,
-		});
-		await rename(tmp, file);
-	} finally {
-		await rm(tmp, { force: true });
-	}
+	await writeCheckpoint(file, { record, checksum: digest(record) });
 }
 
 export async function load(id: string, graph: string, input: Signal) {

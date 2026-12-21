@@ -26,6 +26,19 @@ Sign in to Tirion’s `chatgpt` profile beforehand. No Sonar token or model API 
 
 The probe prints the proposal path under `.first-light` and saves Omega checkpoints alongside it. The proposal includes the Omega run ID. The probe refuses to reuse that run’s output directory. It neither edits nor executes target code.
 
+## Resume a live handoff
+
+Append `--pause-after-author` to the live probe command to stop after Omega saves the test author's accepted response. The command prints the path to `handoff.json` in `.first-light/probe-<ID>/`. Use the `runId` from that record in a new process. Supply the same target path and the same Tirion executable.
+
+```text
+npm run probe -- --target PATH --tirion ABSOLUTE_EXE --pause-after-author
+npm run probe -- --target PATH --tirion ABSOLUTE_EXE --resume ID
+```
+
+Omega resumes at the guard agent after First Light rechecks the target and the Sonar analysis and verifies the saved workflow, evidence and checkpoint. The guard receives only the source. The proposal keeps the original run ID, and checkpoints from the resumed attempt record Omega's new attempt ID and its parent. Use the emitted `proposal.json` with the hosted comparison below.
+
+Keep the handoff directory private. One process can resume a handoff at a time. If the process stops abruptly and leaves `resume.lock`, confirm the process has exited before removing that empty directory and retrying. A retry from the handoff can repeat the guard call. A completed proposal blocks further resume attempts.
+
 ## Stage 2 comparison
 
 The Linux proof runner requires trusted Git, tar and Docker executables on the fixed search path `/usr/bin:/bin`.

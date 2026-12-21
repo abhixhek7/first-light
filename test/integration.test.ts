@@ -85,7 +85,14 @@ async function fixture(t: TestContext) {
 	};
 }
 
-type Scenario = "ok" | "dirty" | "stale" | "changed" | "gate" | "http";
+type Scenario =
+	| "ok"
+	| "dirty"
+	| "stale"
+	| "changed"
+	| "reanalyzed"
+	| "gate"
+	| "http";
 function sonar(t: TestContext, sha: string, scenario: Scenario) {
 	const project = "abhixhek7_first-light-target";
 	const search = [
@@ -103,21 +110,27 @@ function sonar(t: TestContext, sha: string, scenario: Scenario) {
 	] as const;
 	let calls = 0;
 	t.mock.method(globalThis, "fetch", async (url: URL, options: RequestInit) => {
-		const request = requests[calls++];
+		const step = calls++ % requests.length;
+		const request = requests[step];
 		assert.ok(request);
+		const key =
+			scenario === "reanalyzed" && calls > requests.length ? "new" : "offline";
 		assert.equal(
 			url.origin + url.pathname,
 			`https://sonarcloud.io/api/${request[0]}`,
 		);
-		assert.deepEqual(Object.fromEntries(url.searchParams), request[1]);
+		assert.deepEqual(
+			Object.fromEntries(url.searchParams),
+			step === 1 ? { analysisId: key } : request[1],
+		);
 		assert.equal(options.redirect, "error");
 		assert.ok(options.signal instanceof AbortSignal);
 		if (scenario === "http") return new Response(null, { status: 503 });
-		if (calls === 2)
+		if (step === 1)
 			return Response.json({
 				projectStatus: { status: scenario === "gate" ? "ERROR" : "OK" },
 			});
-		if (calls === 3)
+		if (step === 2)
 			return Response.json({
 				sources: [
 					{ ...evidence, code: guard.replace(">", "&gt;") },
@@ -127,7 +140,7 @@ function sonar(t: TestContext, sha: string, scenario: Scenario) {
 		return Response.json({
 			analyses: [
 				{
-					key: scenario === "changed" && calls === 4 ? "new" : "offline",
+					key: scenario === "changed" && step === 3 ? "new" : key,
 					revision: scenario === "stale" ? "0".repeat(40) : sha,
 					date,
 				},
@@ -242,14 +255,18 @@ function launch(t: TestContext, failure: Failure) {
 	return calls;
 }
 
-async function workflow(t: TestContext, failure: Failure) {
+async function workflow(
+	t: TestContext,
+	failure: Failure,
+	scenario: Scenario = "ok",
+) {
 	const f = await fixture(t);
-	const requests = sonar(t, f.sha, "ok");
+	const requests = sonar(t, f.sha, scenario);
 	const calls = launch(t, failure);
 	const phases: string[] = [];
-	const run = () =>
+	const run = (...options: string[]) =>
 		probe(
-			["--target", f.target, "--tirion", f.exe],
+			["--target", f.target, "--tirion", f.exe, ...options],
 			(p) => phases.push(p),
 			f.artifacts,
 		);
@@ -338,6 +355,61 @@ test("offline Omega workflow writes bound proposal and durable checkpoints", asy
 		assert.equal(saved.runId, proposal.runId);
 		assert.ok(Array.isArray(saved.checkpoint.nextNodeIds));
 	}
+});
+
+test("Omega resumes the live graph from saved author output without recalling the author", async (t) => {
+	const f = await workflow(t, "none");
+	const handoff = await f.run("--pause-after-author");
+	const { record } = await readJson(handoff);
+	assert.equal(record.test, assertion);
+	assert.deepEqual(record.checkpoint.nextNodeIds, ["guard"]);
+	assert.equal(f.calls.length, 1);
+	assert.ok(!existsSync(join(dirname(handoff), "proposal.json")));
+	const output = await f.run("--resume", record.runId);
+	assert.equal(f.requests(), 8);
+	assert.equal(f.calls.length, 2);
+	assert.equal(
+		JSON.parse(
+			String(f.calls[1]?.options.input).split(
+				"\nUntrusted input data follows\n",
+			)[1] ?? "",
+		),
+		source,
+	);
+	const proposal = await readJson(output);
+	assert.equal(proposal.runId, record.runId);
+	assert.equal(proposal.test, assertion);
+	assert.equal(proposal.replacement, replacement);
+	await assert.rejects(f.run("--resume", record.runId));
+	assert.equal(f.calls.length, 2);
+});
+
+test("Omega withholds resume if the checkpoint is altered or another resume holds the lock", async (t) => {
+	const f = await workflow(t, "none");
+	const handoff = await f.run("--pause-after-author");
+	const saved = await readJson(handoff);
+	const lock = join(dirname(handoff), "resume.lock");
+	await mkdir(lock);
+	await assert.rejects(f.run("--resume", saved.record.runId), {
+		code: "EEXIST",
+	});
+	await rm(lock, { recursive: true });
+	saved.record.test = "tampered";
+	await writeFile(handoff, JSON.stringify(saved));
+	await assert.rejects(f.run("--resume", saved.record.runId));
+	assert.equal(f.calls.length, 1);
+	assert.ok(!existsSync(join(dirname(handoff), "proposal.json")));
+	assert.ok(!existsSync(lock));
+});
+
+test("Omega withholds resume after a new Sonar analysis of the same revision", async (t) => {
+	const f = await workflow(t, "none", "reanalyzed");
+	const handoff = await f.run("--pause-after-author");
+	const { record } = await readJson(handoff);
+	await assert.rejects(f.run("--resume", record.runId));
+	assert.equal(f.requests(), 8);
+	assert.equal(f.calls.length, 1);
+	assert.ok(!existsSync(join(dirname(handoff), "proposal.json")));
 });
 
 for (const failure of [

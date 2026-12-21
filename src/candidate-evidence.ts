@@ -1,15 +1,23 @@
 import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
-import { resolve } from "node:path";
+import { lstat, open, realpath } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { hash, object } from "./compare.ts";
 import { base, branchFor, entry, repo } from "./github.ts";
 import { requireValid as check } from "./signal.ts";
 
 export async function bounded(path: string, max: number) {
-	check((await realpath(path)) === resolve(path));
+	const absolute = resolve(path);
+	const canonical = await realpath(path);
+	if (process.platform === "win32") {
+		check(canonical.toLowerCase() === absolute.toLowerCase());
+		for (let part = absolute; ; part = dirname(part)) {
+			check(!(await lstat(part)).isSymbolicLink());
+			if (dirname(part) === part) break;
+		}
+	} else check(canonical === absolute);
 	const f = await open(
-		path,
+		absolute,
 		constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
 	);
 	try {

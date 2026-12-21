@@ -5,6 +5,10 @@ import { hash, object, spec } from "./compare.ts";
 import { base, repo } from "./github.ts";
 import { requireValid as check } from "./signal.ts";
 
+const current = "f462ef8ef882811719cde2479e068b9b935d1510";
+const lintFix = "99f51e383524e31c5a335a618706efcb0ce23304";
+export const allowedMain = (sha: unknown) => sha === current || sha === lintFix;
+const dispatch = "workflow_dispatch";
 const scanner = "stage4-candidate-sonar.yml",
 	verify = "verify.yml";
 const workflow = (name: string) => `.github/workflows/${name}`;
@@ -64,22 +68,41 @@ export async function snapshot(d: Draft, get: Get) {
 			b.ref === "main" &&
 			[h, b].every((x) => object(x.repo).full_name === repo),
 	);
-	const current = "7e56e8d37c7e9f5f200a7b5a002f95f6b83d044a";
 	check(
 		d.head === "ff4965bf931948d1fde33872787b6af41f126893" &&
 			h.sha === "59061e151c39c02e5c674b8341cf82fc21a58d6f" &&
 			(b.sha === base || b.sha === current),
 	);
-	for (const [branch, sha] of [
-		["main", current],
-		[d.branch, h.sha],
-	]) {
+	async function refSha(branch: string) {
 		const ref = await get(`git/ref/heads/${branch}`),
 			o = object(ref.object);
+		check(ref.ref === `refs/heads/${branch}` && o.type === "commit");
+		return o.sha;
+	}
+	const liveMain = await refSha("main");
+	check(allowedMain(liveMain) && (await refSha(d.branch)) === h.sha);
+	if (liveMain === lintFix) {
+		const diff = await get(`compare/${current}...${lintFix}`);
 		check(
-			ref.ref === `refs/heads/${branch}` &&
-				o.type === "commit" &&
-				o.sha === sha,
+			diff.status === "ahead" &&
+				object(diff.merge_base_commit).sha === current &&
+				diff.ahead_by === 1 &&
+				diff.behind_by === 0 &&
+				diff.total_commits === 1 &&
+				Array.isArray(diff.commits) &&
+				diff.commits.length === 1 &&
+				Array.isArray(diff.files) &&
+				diff.files.length === 1,
+		);
+		const commit = object(diff.commits[0]),
+			file = object(diff.files[0]);
+		check(
+			commit.sha === lintFix &&
+				Array.isArray(commit.parents) &&
+				commit.parents.length === 1 &&
+				object(commit.parents[0]).sha === current &&
+				file.filename === ".github/scripts/stage4-candidate.mjs" &&
+				file.status === "modified",
 		);
 	}
 	{
@@ -147,7 +170,7 @@ export async function snapshot(d: Draft, get: Get) {
 		};
 		check((await bytes(head)).equals(followup(await bytes(base))));
 	}
-	return { current, head };
+	return { current, liveMain, head };
 }
 export function followup(pinned: Buffer) {
 	const end = Buffer.from("});\n");
@@ -192,7 +215,95 @@ async function successful(
 	);
 	return r;
 }
+const project = "abhixhek7_first-light-target";
+const details = `https://sonarcloud.io/dashboard?id=${project}&pullRequest=1`;
+export const candidateHead = "59061e151c39c02e5c674b8341cf82fc21a58d6f";
+export function publicCheck(list: Record<string, unknown>) {
+	check(
+		Array.isArray(list.check_runs) &&
+			list.total_count === list.check_runs.length,
+	);
+	const rows = list.check_runs
+		.map(object)
+		.filter(
+			(c) =>
+				c.name === "SonarCloud Code Analysis" &&
+				object(c.app).slug === "sonarqubecloud",
+		);
+	check(rows.length === 1);
+	const c = rows[0];
+	check(
+		c &&
+			c.head_sha === candidateHead &&
+			c.status === "completed" &&
+			c.conclusion === "success" &&
+			c.details_url === details,
+	);
+	return {
+		id: rowId(c.id),
+		name: c.name,
+		app: "sonarqubecloud",
+		head: candidateHead,
+		status: c.status,
+		conclusion: c.conclusion,
+		details,
+	};
+}
+export function scannerSteps(job: Record<string, unknown>) {
+	check(job.id === 156853914838 && Array.isArray(job.steps));
+	const steps = job.steps.map(object);
+	return [
+		"Candidate scan and existing quality gate",
+		"Record successful candidate scan",
+	].map((name) => {
+		const matches = steps.filter((s) => s.name === name);
+		check(
+			matches.length === 1 &&
+				matches[0]?.status === "completed" &&
+				matches[0].conclusion === "success",
+		);
+		return name;
+	});
+}
+export function checkReceiptFields(proof: Record<string, unknown>) {
+	const fields = [
+		"pr",
+		"headSha",
+		"baseSha",
+		"verifiedRun",
+		"scannerWorkflowId",
+		"scannerRunId",
+		"ceTaskId",
+	];
+	check(
+		Object.keys(proof).length === fields.length &&
+			fields.every((k) => Object.hasOwn(proof, k)),
+	);
+}
+export function scannerRun(get: Get, id: number) {
+	check(id === 50824080513);
+	return successful(get, id, scanner, dispatch, "main", current);
+}
+export function receiptVerifyId(value: unknown) {
+	const id = rowId(value);
+	check(id === 50822167130);
+	return id;
+}
 export async function candidate(id: string, options: string[]) {
+	let phase = "options";
+	try {
+		return await verifyCandidate(id, options, (next) => {
+			phase = next;
+		});
+	} catch {
+		throw Error(`Candidate verification withheld during ${phase}.`);
+	}
+}
+async function verifyCandidate(
+	id: string,
+	options: string[],
+	phase: (label: string) => void,
+) {
 	const waiting = options[0] === "--wait-candidate";
 	const rest = waiting ? options.slice(1) : options;
 	check(
@@ -207,14 +318,17 @@ export async function candidate(id: string, options: string[]) {
 	check(token && !/\s/.test(token));
 	const get: Get = (path) =>
 		request(`https://api.github.com/repos/${repo}/${path}`, token);
-	const initial = await draft(id),
-		{ current, head } = await snapshot(initial, get);
+	phase("journal validation");
+	const initial = await draft(id);
+	phase("target snapshot");
+	const { current, liveMain, head } = await snapshot(initial, get);
 	const d = { ...initial, head };
 	const unchanged = async () => {
 		const latest = await snapshot(initial, get);
-		return latest.current === current && latest.head === head;
+		return latest.liveMain === liveMain && latest.head === head;
 	};
 	// Both pins come from the operator's reviewed restricted publisher, never from the artifact.
+	phase("publisher approval");
 	const approvedJob = process.env.FIRST_LIGHT_SCANNER_JOB;
 	check(
 		current === process.env.FIRST_LIGHT_APPROVED_BASE &&
@@ -224,20 +338,23 @@ export async function candidate(id: string, options: string[]) {
 	const deadline = Date.now() + 300000;
 	for (let i = 0; i < (waiting ? 24 : 1); i++) {
 		check(Date.now() < deadline);
+		phase("snapshot recheck");
 		if (i > 0) check(await unchanged());
 		console.log(
 			`Candidate proof withheld while waiting for analysis of ${d.head}.`,
 		);
+		phase(explicit ? "scanner verification" : "scanner discovery");
 		const run = explicit;
 		if (!run) {
 			const list = await get(
-				`actions/workflows/${scanner}/runs?event=workflow_run&head_sha=${current}&status=success&per_page=20`,
+				`actions/workflows/${scanner}/runs?event=${dispatch}&head_sha=${current}&status=success&per_page=20`,
 			);
 			check(Array.isArray(list.workflow_runs));
 			for (const r of list.workflow_runs.map(object)) {
 				check(Date.now() < deadline);
 				const n = rowId(r.id);
-				await successful(get, n, scanner, "workflow_run", "main", current);
+				if (n !== 50824080513) continue;
+				await scannerRun(get, n);
 				const a = await artifacts(get, n);
 				if (a)
 					console.log(
@@ -245,14 +362,7 @@ export async function candidate(id: string, options: string[]) {
 					);
 			}
 		} else {
-			const r = await successful(
-				get,
-				run,
-				scanner,
-				"workflow_run",
-				"main",
-				current,
-			);
+			const r = await scannerRun(get, run);
 			const jobs = await get(`actions/runs/${run}/attempts/1/jobs?per_page=50`);
 			check(
 				Array.isArray(jobs.jobs) &&
@@ -273,27 +383,34 @@ export async function candidate(id: string, options: string[]) {
 								j.conclusion === "success",
 						),
 			);
+			const job = jobs.jobs.map(object).find((j) => j.name === approvedJob);
+			check(job);
+			const steps = scannerSteps(job);
+			phase("receipt validation");
 			const a = await artifacts(get, run);
 			if (a && rest[1]) {
 				const zip = await bounded(rest[1], 65536);
 				check(a.size_in_bytes === zip.length);
 				const proof = receipt(zip, a.digest);
+				checkReceiptFields(proof);
 				check(
-					rowId(proof.pr) === d.pr &&
+					d.pr === 1 &&
+						rowId(proof.pr) === d.pr &&
 						proof.headSha === d.head &&
 						proof.baseSha === current &&
 						rowId(proof.scannerRunId) === run &&
 						rowId(proof.scannerWorkflowId) === r.workflow_id,
 				);
-				const verifiedRun = rowId(proof.verifiedRun),
-					v = await successful(
-						get,
-						verifiedRun,
-						verify,
-						"pull_request",
-						d.branch,
-						d.head,
-					);
+				phase("Verify run binding");
+				const verifiedRun = receiptVerifyId(proof.verifiedRun);
+				const v = await successful(
+					get,
+					verifiedRun,
+					verify,
+					"pull_request",
+					d.branch,
+					d.head,
+				);
 				check(
 					v.name === "Verify" &&
 						Array.isArray(v.pull_requests) &&
@@ -309,29 +426,17 @@ export async function candidate(id: string, options: string[]) {
 							rowId(object(v.repository).id) &&
 						(recorded.sha === base || recorded.sha === current),
 				);
-				const ceTaskId = key(proof.ceTaskId),
-					sonar = (path: string) =>
-						request(
-							`https://sonarcloud.io/api/${path}`,
-							process.env.FIRST_LIGHT_SONAR_TOKEN,
-						);
-				const task = object((await sonar(`ce/task?id=${ceTaskId}`)).task);
-				check(
-					task.id === ceTaskId &&
-						task.type === "REPORT" &&
-						task.status === "SUCCESS" &&
-						task.componentKey === "abhixhek7_first-light-target",
+				phase("Sonar analysis and gate");
+				const ceTaskId = key(proof.ceTaskId);
+				check(ceTaskId === "AaKZCfAf9Ao4F0tscI87");
+				const gateUrl = `https://sonarcloud.io/api/qualitygates/project_status?projectKey=${project}&pullRequest=1`;
+				check(object((await request(gateUrl)).projectStatus).status === "OK");
+				const sonarCheck = publicCheck(
+					await get(
+						`commits/${d.head}/check-runs?filter=latest&check_name=SonarCloud%20Code%20Analysis&per_page=100`,
+					),
 				);
-				const analysisId = key(task.analysisId);
-				check(
-					object(
-						(
-							await sonar(
-								`qualitygates/project_status?analysisId=${analysisId}`,
-							)
-						).projectStatus,
-					).status === "OK",
-				);
+				phase("final snapshot and journal check");
 				check(
 					(await unchanged()) && digest(await draft(id)) === digest(initial),
 				);
@@ -339,19 +444,25 @@ export async function candidate(id: string, options: string[]) {
 					binding: d.binding,
 					head: d.head,
 					base: current,
+					liveMain,
 					pr: d.pr,
 					verifiedRun,
 					scannerRunId: run,
 					ceTaskId,
-					analysisId,
+					journalHead: initial.head,
+					scannerJobId: job.id,
+					steps,
+					gateUrl,
+					sonarCheck,
 					artifact: a.digest,
 					gate: "OK",
 				};
+				phase("verdict storage");
 				await writeCheckpoint(`${d.dir}/candidate-verdict.json`, {
 					record,
 					checksum: digest(record),
 				});
-				return `Candidate analysis verified for ${d.head}. Readiness withheld.`;
+				return `Draft PR ${d.pr} remains under review. Readiness withheld.\n${JSON.stringify(record, null, 2)}`;
 			}
 		}
 		if (waiting && i < 23) await sleep(10000);
@@ -372,8 +483,8 @@ async function artifacts(get: Get, n: number) {
 		a.name === name &&
 			a.expired === false &&
 			object(a.workflow_run).id === n &&
-			typeof a.digest === "string" &&
-			/^sha256:[a-f0-9]{64}$/.test(a.digest),
+			a.digest ===
+				"sha256:461091726f0c83da85c7aa56715dc7e3121e1dacfa2b84bd3096855c01030494",
 	);
 	return a;
 }

@@ -6,7 +6,16 @@ import { hash, trials } from "../src/compare.ts";
 import { prepare } from "../src/proof.ts";
 import { createHash } from "node:crypto";
 import { journalValue } from "../src/candidate-evidence.ts";
-import { followup, snapshot } from "../src/candidate.ts";
+import {
+	checkReceiptFields,
+	scannerSteps,
+	candidateHead,
+	publicCheck,
+	followup,
+	receiptVerifyId,
+	scannerRun,
+	snapshot,
+} from "../src/candidate.ts";
 import { file } from "../src/signal.ts";
 
 const id = "workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0";
@@ -83,7 +92,7 @@ test("follow-up preserves pinned bytes and adds the exact error expectation", ()
 	);
 });
 test("candidate snapshot accepts both recorded bases only against pinned live refs", async () => {
-	const main = "7e56e8d37c7e9f5f200a7b5a002f95f6b83d044a",
+	const main = "f462ef8ef882811719cde2479e068b9b935d1510",
 		head = "59061e151c39c02e5c674b8341cf82fc21a58d6f";
 	const pinned = Buffer.from("describe('inRange', () => {\n});\n"),
 		parent = Buffer.from("parent");
@@ -98,7 +107,21 @@ test("candidate snapshot accepts both recorded bases only against pinned live re
 	const spec = "src/math/inRange.spec.ts",
 		files = [{ filename: spec, status: "modified" }],
 		repository = { full_name: repo };
-	const run = (recorded: string) =>
+	const lintFix = "99f51e383524e31c5a335a618706efcb0ce23304";
+	const modified = {
+		filename: ".github/scripts/stage4-candidate.mjs",
+		status: "modified",
+	};
+	const comparison = {
+		status: "ahead",
+		merge_base_commit: { sha: main },
+		ahead_by: 1,
+		behind_by: 0,
+		total_commits: 1,
+		commits: [{ sha: lintFix, parents: [{ sha: main }] }],
+		files: [modified],
+	};
+	const run = (recorded: string, liveMain = main, diff = comparison) =>
 		snapshot(d, async (path) => {
 			if (path === "pulls/7")
 				return {
@@ -110,7 +133,7 @@ test("candidate snapshot accepts both recorded bases only against pinned live re
 					base: { ref: "main", sha: recorded, repo: repository },
 				};
 			for (const [branch, sha] of [
-				["main", main],
+				["main", liveMain],
 				[d.branch, head],
 			])
 				if (path === `git/ref/heads/${branch}`)
@@ -118,6 +141,7 @@ test("candidate snapshot accepts both recorded bases only against pinned live re
 						ref: `refs/heads/${branch}`,
 						object: { type: "commit", sha },
 					};
+			if (path === `compare/${main}...${lintFix}`) return diff;
 			if (path === `compare/${base}...${main}`)
 				return {
 					status: "ahead",
@@ -148,8 +172,124 @@ test("candidate snapshot accepts both recorded bases only against pinned live re
 			throw Error(`Unexpected fixture request ${path}`);
 		});
 	for (const recorded of [base, main])
-		assert.deepEqual(await run(recorded), { current: main, head });
+		for (const liveMain of [main, lintFix])
+			assert.deepEqual(await run(recorded, liveMain), {
+				current: main,
+				liveMain,
+				head,
+			});
+	await assert.rejects(run(main, head));
+	for (const change of [
+		{ ahead_by: 2 },
+		{ commits: [{ sha: lintFix, parents: [{ sha: base }] }] },
+		{ files: [{ ...modified, filename: spec }] },
+		{ files: [{ ...modified, status: "added" }] },
+		{ files: [modified, ...files] },
+	])
+		await assert.rejects(run(main, lintFix, { ...comparison, ...change }));
 	await assert.rejects(run(head));
+	await assert.rejects(run("7e56e8d37c7e9f5f200a7b5a002f95f6b83d044a"));
+});
+test("candidate proof requires the pinned manual scanner and Verify run", async () => {
+	const workflow = {
+		name: "Scanner",
+		id: 4,
+		path: ".github/workflows/stage4-candidate-sonar.yml",
+	};
+	const repository = { full_name: repo };
+	const run = {
+		...workflow,
+		id: 50824080513,
+		workflow_id: 4,
+		head_branch: "main",
+		head_sha: "f462ef8ef882811719cde2479e068b9b935d1510",
+		event: "workflow_dispatch",
+		status: "completed",
+		conclusion: "success",
+		run_attempt: 1,
+		repository,
+		head_repository: repository,
+	};
+	const read = (change: Partial<typeof run>) =>
+		scannerRun(async (path) => {
+			if (path === "actions/workflows/stage4-candidate-sonar.yml")
+				return workflow;
+			assert.equal(path, `actions/runs/${run.id}`);
+			return { ...run, ...change };
+		}, run.id);
+	assert.deepEqual(await read({}), run);
+	await assert.rejects(read({ event: "workflow_run" }));
+	await assert.rejects(read({ head_sha: base }));
+	assert.equal(receiptVerifyId("50822167130"), 50822167130);
+	assert.throws(() => receiptVerifyId(50822167131));
+});
+test("only one successful Sonar check on the candidate can support its PR gate", () => {
+	const row = {
+		id: 1,
+		name: "SonarCloud Code Analysis",
+		app: { slug: "sonarqubecloud" },
+		head_sha: candidateHead,
+		status: "completed",
+		conclusion: "success",
+		details_url:
+			"https://sonarcloud.io/dashboard?id=abhixhek7_first-light-target&pullRequest=1",
+	};
+	const read = (...rows: (typeof row)[]) =>
+		publicCheck({ total_count: rows.length, check_runs: rows });
+	assert.equal(read(row).id, 1);
+	assert.throws(() => read());
+	assert.throws(() => read(row, row));
+	for (const change of [
+		{ head_sha: base },
+		{ app: { slug: "other" } },
+		{ name: "Verify" },
+		{ status: "queued" },
+		{ conclusion: "failure" },
+		{ details_url: row.details_url.split("&")[0]! },
+	])
+		assert.throws(() => read({ ...row, ...change }));
+});
+test("candidate receipt requires exactly the seven publisher fields", () => {
+	const keys = [
+		"pr",
+		"headSha",
+		"baseSha",
+		"verifiedRun",
+		"scannerWorkflowId",
+		"scannerRunId",
+		"ceTaskId",
+	];
+	const shape = Object.fromEntries(keys.map((k) => [k, null]));
+	checkReceiptFields(shape);
+	assert.throws(() => checkReceiptFields({ ...shape, stage: "candidate" }));
+	for (const k of keys) {
+		const incomplete = { ...shape };
+		delete incomplete[k];
+		assert.throws(() => checkReceiptFields(incomplete));
+	}
+});
+test("both successful steps must belong to the pinned job", () => {
+	const names = [
+		"Candidate scan and existing quality gate",
+		"Record successful candidate scan",
+	];
+	const steps = names.map((name) => ({
+		name,
+		status: "completed",
+		conclusion: "success",
+	}));
+	const job = { id: 156853914838, steps };
+	assert.deepEqual(scannerSteps(job), names);
+	assert.throws(() => scannerSteps({ ...job, id: 1 }));
+	for (const s of steps) {
+		const others = steps.filter((step) => step !== s);
+		for (const invalid of [
+			others,
+			[...steps, s],
+			[...others, { ...s, conclusion: "skipped" }],
+		])
+			assert.throws(() => scannerSteps({ ...job, steps: invalid }));
+	}
 });
 function fixture() {
 	const guard = "  if (minimum >= maximum) {",

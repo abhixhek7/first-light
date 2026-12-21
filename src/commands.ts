@@ -10,7 +10,7 @@ import {
 	writeCheckpoint,
 } from "./checkpoint.ts";
 import { bounded, draft } from "./candidate-evidence.ts";
-import { candidate } from "./candidate.ts";
+import { allowedMain, candidate, candidateHead } from "./candidate.ts";
 import { object } from "./compare.ts";
 import { base } from "./github.ts";
 import { file, requireValid as check } from "./signal.ts";
@@ -140,12 +140,15 @@ async function liveSummary(id: string, kind: string, status: boolean) {
 				v.checksum === digest(r) &&
 					r.binding === d.binding &&
 					r.pr === d.pr &&
-					r.head === d.head &&
+					r.journalHead === d.head &&
+					r.head === candidateHead &&
 					r.gate === "OK" &&
 					typeof r.base === "string" &&
 					/^[a-f0-9]{40}$/.test(r.base),
 			);
-			result = `Local candidate verdict OK at base ${r.base}. Remote freshness not checked.`;
+			const liveMain = Object.hasOwn(r, "liveMain") ? r.liveMain : r.base;
+			check(allowedMain(liveMain));
+			result = `Saved candidate PR gate OK for ${r.head} at scanner base ${r.base}. Observed main ${liveMain}. Not a main CI result. Remote freshness not checked.`;
 		} catch (e) {
 			if (!missing(e)) throw e;
 		}
@@ -290,11 +293,7 @@ export async function command([name, ...args]: string[]) {
 			args[0] === "--run-id" &&
 			id
 		) {
-			try {
-				console.log(await candidate(id, args.slice(2)));
-			} catch {
-				throw Error("Candidate verification withheld");
-			}
+			console.log(await candidate(id, args.slice(2)));
 			return true;
 		} else if (args.length !== 2 || args[0] !== "--run-id" || !id)
 			throw Error(`Use ${name} --run-id ID`);

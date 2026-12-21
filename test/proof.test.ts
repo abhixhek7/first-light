@@ -304,6 +304,25 @@ test("report rejection identifies the first failed check", () => {
 	assert.throws(read);
 	assert.equal(stage, "test-counters");
 });
+test("Vite PnP advisory is accepted once as an exact line", () => {
+	const advisory =
+		"Using Yarn PnP with Vite is discouraged and PnP-specific bugs will no longer be actively worked on. Please switch to a different nodeLinker mode or to a different package manager.";
+	assert.equal(advisory.length, 179);
+	assert.equal(
+		hash(advisory),
+		"3cfe8d2d2800aa18cb8e1a7e95cb9c360f05900cab5b71a98f17cc142ac1b6b8",
+	);
+	checkDiagnostics(`${advisory}\n`);
+	for (const stderr of [
+		`${advisory}\n${advisory}\n`,
+		advisory.replace("discouraged", "unsupported"),
+		` ${advisory}`,
+		`${advisory} `,
+		`${advisory}\nWorker exited`,
+	]) {
+		assert.throws(() => checkDiagnostics(stderr));
+	}
+});
 test("loader warnings do not mask infrastructure failures", () => {
 	const warning =
 		"(node:12) ExperimentalWarning: custom loaders are experimental\n(Use `node --trace-warnings ...` to show where the warning was created)\n";

@@ -293,7 +293,16 @@ export function checkDiagnostics(stderr: unknown) {
 	check(typeof stderr === "string");
 	const warnings =
 		/^\(node:\d+\) (?:\[DEP\d+\] )?(?:Experimental|Deprecation)Warning: [^\r\n]+$/;
+	const pnpAdvisory =
+		"Using Yarn PnP with Vite is discouraged and PnP-specific bugs will no longer be actively worked on. Please switch to a different nodeLinker mode or to a different package manager.";
+	let sawPnpAdvisory = false;
 	for (const line of stderr.split(/\r?\n/)) {
+		if (line === pnpAdvisory) {
+			check(!sawPnpAdvisory);
+			sawPnpAdvisory = true;
+			console.error("Observed Vite advisory about Yarn PnP support");
+			continue;
+		}
 		check(
 			!line.trim() ||
 				warnings.test(line) ||

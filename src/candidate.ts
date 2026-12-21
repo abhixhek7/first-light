@@ -7,7 +7,9 @@ import { requireValid as check } from "./signal.ts";
 
 const current = "f462ef8ef882811719cde2479e068b9b935d1510";
 const lintFix = "99f51e383524e31c5a335a618706efcb0ce23304";
-export const allowedMain = (sha: unknown) => sha === current || sha === lintFix;
+const sonarFix = "c126465c9386f9ce7ef55286f493966f8c5ff399";
+export const allowedMain = (sha: unknown) =>
+	sha === current || sha === lintFix || sha === sonarFix;
 const dispatch = "workflow_dispatch";
 const scanner = "stage4-candidate-sonar.yml",
 	verify = "verify.yml";
@@ -81,30 +83,49 @@ export async function snapshot(d: Draft, get: Get) {
 	}
 	const liveMain = await refSha("main");
 	check(allowedMain(liveMain) && (await refSha(d.branch)) === h.sha);
-	if (liveMain === lintFix) {
-		const diff = await get(`compare/${current}...${lintFix}`);
+	async function directChild(
+		parent: string,
+		child: string,
+		expected: Record<string, string>,
+	) {
+		const diff = await get(`compare/${parent}...${child}`);
 		check(
 			diff.status === "ahead" &&
-				object(diff.merge_base_commit).sha === current &&
+				object(diff.merge_base_commit).sha === parent &&
 				diff.ahead_by === 1 &&
 				diff.behind_by === 0 &&
 				diff.total_commits === 1 &&
 				Array.isArray(diff.commits) &&
 				diff.commits.length === 1 &&
 				Array.isArray(diff.files) &&
-				diff.files.length === 1,
+				diff.files.length === Object.keys(expected).length,
 		);
-		const commit = object(diff.commits[0]),
-			file = object(diff.files[0]);
+		const commit = object(diff.commits[0]);
 		check(
-			commit.sha === lintFix &&
+			commit.sha === child &&
 				Array.isArray(commit.parents) &&
 				commit.parents.length === 1 &&
-				object(commit.parents[0]).sha === current &&
-				file.filename === ".github/scripts/stage4-candidate.mjs" &&
-				file.status === "modified",
+				object(commit.parents[0]).sha === parent,
+		);
+		const changed = diff.files.map(object);
+		check(
+			Object.entries(expected).every(([path, status]) =>
+				changed.some(
+					(file) => file.filename === path && file.status === status,
+				),
+			),
 		);
 	}
+	const script = { ".github/scripts/stage4-candidate.mjs": "modified" };
+	if (liveMain === lintFix || liveMain === sonarFix)
+		await directChild(current, lintFix, script);
+	if (liveMain === sonarFix)
+		await directChild(lintFix, sonarFix, {
+			...script,
+			[workflow(scanner)]: "modified",
+			"vitest.config.mts": "modified",
+			"tests/stage4-candidate.test.mjs": "added",
+		});
 	{
 		const diff = await get(`compare/${base}...${current}`);
 		check(

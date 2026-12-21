@@ -121,7 +121,27 @@ test("candidate snapshot accepts both recorded bases only against pinned live re
 		commits: [{ sha: lintFix, parents: [{ sha: main }] }],
 		files: [modified],
 	};
-	const run = (recorded: string, liveMain = main, diff = comparison) =>
+	const sonarFix = "c126465c9386f9ce7ef55286f493966f8c5ff399";
+	const repair = {
+		...comparison,
+		merge_base_commit: { sha: lintFix },
+		commits: [{ sha: sonarFix, parents: [{ sha: lintFix }] }],
+		files: [
+			{ filename: "tests/stage4-candidate.test.mjs", status: "added" },
+			{ filename: "vitest.config.mts", status: "modified" },
+			{
+				filename: ".github/workflows/stage4-candidate-sonar.yml",
+				status: "modified",
+			},
+			modified,
+		],
+	};
+	const run = (
+		recorded: string,
+		liveMain = main,
+		diff = comparison,
+		next = repair,
+	) =>
 		snapshot(d, async (path) => {
 			if (path === "pulls/7")
 				return {
@@ -141,6 +161,7 @@ test("candidate snapshot accepts both recorded bases only against pinned live re
 						ref: `refs/heads/${branch}`,
 						object: { type: "commit", sha },
 					};
+			if (path === `compare/${lintFix}...${sonarFix}`) return next;
 			if (path === `compare/${main}...${lintFix}`) return diff;
 			if (path === `compare/${base}...${main}`)
 				return {
@@ -172,7 +193,7 @@ test("candidate snapshot accepts both recorded bases only against pinned live re
 			throw Error(`Unexpected fixture request ${path}`);
 		});
 	for (const recorded of [base, main])
-		for (const liveMain of [main, lintFix])
+		for (const liveMain of [main, lintFix, sonarFix])
 			assert.deepEqual(await run(recorded, liveMain), {
 				current: main,
 				liveMain,
@@ -187,6 +208,27 @@ test("candidate snapshot accepts both recorded bases only against pinned live re
 		{ files: [modified, ...files] },
 	])
 		await assert.rejects(run(main, lintFix, { ...comparison, ...change }));
+	await assert.rejects(run(main, sonarFix, { ...comparison, behind_by: 1 }));
+	for (const change of [
+		{ merge_base_commit: { sha: main } },
+		{ ahead_by: 2 },
+		{
+			commits: [{ sha: sonarFix, parents: [{ sha: lintFix }, { sha: main }] }],
+		},
+		{ commits: [{ sha: head, parents: [{ sha: lintFix }] }] },
+		{ files: repair.files.slice(1) },
+		{ files: [...repair.files, ...files] },
+		{ files: [modified, ...repair.files.slice(1)] },
+		{
+			files: [
+				{ filename: "tests/stage4-candidate.test.mjs", status: "modified" },
+				...repair.files.slice(1),
+			],
+		},
+	])
+		await assert.rejects(
+			run(main, sonarFix, comparison, { ...repair, ...change }),
+		);
 	await assert.rejects(run(head));
 	await assert.rejects(run("7e56e8d37c7e9f5f200a7b5a002f95f6b83d044a"));
 });

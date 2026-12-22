@@ -344,7 +344,7 @@ async function runWorkflow(
 									checkpoint.phase === "finished"))),
 				);
 				replacement = validateReplacement(signal.guard, record.replacement);
-				attemptId = record.runId;
+				if (checkpoint.phase === "finished") attemptId = record.runId;
 			} else
 				requireValid(
 					checkpoint.phase === "after_superstep" &&
@@ -355,7 +355,7 @@ async function runWorkflow(
 	}
 	if (resume && checkpoint) observe?.(resume.id, checkpoints, checkpoint);
 	const run =
-		replacement && resume
+		checkpoint?.phase === "finished"
 			? undefined
 			: resume && checkpoint
 				? await runner.resume(

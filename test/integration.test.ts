@@ -17,6 +17,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { command } from "../src/commands.ts";
 import { probe } from "../src/live.ts";
 import { acquire, file } from "../src/signal.ts";
 
@@ -360,6 +361,8 @@ test("offline Omega workflow writes bound proposal and durable checkpoints", asy
 // Mocked integrations only. Fail after the real rename, not before the write.
 for (const corrupt of [false, true]) {
 	test(`mocked regular live checkpoint recovery, corrupt latest ${corrupt}`, async (t) => {
+		const cwd = process.cwd();
+		t.after(() => process.chdir(cwd));
 		const f = await workflow(t, "none");
 		const rename = fs.rename;
 		let stop = 2;
@@ -402,12 +405,63 @@ for (const corrupt of [false, true]) {
 		assert.equal(saved.replacement, replacement);
 		assert.equal(f.calls.length, 2);
 		assert.ok(!existsSync(join(dir, "proposal.json")));
-		const proposal = await readJson(await f.run("--resume", id));
+		process.chdir(dirname(f.artifacts));
+		assert.ok(
+			await command([
+				"resume",
+				"--run-id",
+				id,
+				"--live",
+				"--target",
+				f.target,
+				"--tirion",
+				f.exe,
+			]),
+		);
+		const proposalFile = join(dir, "proposal.json");
+		const proposal = await readJson(proposalFile);
 		assert.equal(proposal.runId, id);
+		assert.equal(proposal.targetSha, f.sha);
 		assert.equal(proposal.test, assertion);
 		assert.equal(proposal.replacement, replacement);
 		assert.equal(f.calls.length, 2);
 		assert.equal(f.requests(), 12);
+
+		const editionFile = join(f.artifacts, `morning-${id}`, "morning.json");
+		const edition = await readJson(editionFile);
+		assert.equal(edition.evidence.status, "successful");
+		assert.ok(edition.evidence.end);
+		assert.deepEqual(edition.unresolved, []);
+		assert.equal(
+			(await readJson(join(dir, "checkpoint-5.json"))).checkpoint.phase,
+			"finished",
+		);
+		assert.ok(await command(["verify", "--run-id", id]));
+		assert.ok(await command(["report", "--run-id", id]));
+		assert.deepEqual(await readJson(editionFile), edition);
+
+		await writeFile(
+			proposalFile,
+			JSON.stringify({
+				...proposal,
+				analysis: { ...proposal.analysis, revision: "0".repeat(40) },
+			}),
+		);
+		for (const name of ["verify", "report"])
+			await assert.rejects(
+				command([name, "--run-id", id]),
+				/Invalid live evidence/,
+			);
+		await writeFile(proposalFile, JSON.stringify(proposal));
+
+		// Stage 5 previously saved the proposal directly from checkpoint 3.
+		await rm(join(dir, "checkpoint-5.json"));
+		await rm(join(dir, "checkpoint-4.json"));
+		assert.ok(await command(["report", "--run-id", id]));
+		const olderEdition = await readJson(editionFile);
+		assert.equal(olderEdition.evidence.status, "successful");
+		assert.equal(olderEdition.evidence.end, null);
+		assert.deepEqual(olderEdition.unresolved, []);
 	});
 }
 

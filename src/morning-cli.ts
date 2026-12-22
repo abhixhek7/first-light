@@ -24,6 +24,7 @@ export async function checkpointEdition(
 		reason?: (typeof failureReasons)[number] | "budget paused" | undefined;
 		invoked?: string;
 		failedAt?: string | undefined;
+		completedProposal?: boolean;
 	} = {},
 ) {
 	try {
@@ -49,8 +50,22 @@ export async function checkpointEdition(
 			digest(cp.completedNodeIds) !== digest(steps.map((s) => object(s).nodeId))
 		)
 			throw Error();
+		if (options.completedProposal) {
+			if (!live || steps.length < 3) throw Error();
+			if (steps.length === 3) {
+				events.push({
+					kind: "completed",
+					at: null,
+					task: "proposal",
+					evidence: `.first-light/probe-${id}/proposal.json`,
+				});
+			}
+		}
 		const status =
-			options.status ?? (cp?.phase === "finished" ? "successful" : "partial");
+			options.status ??
+			(cp?.phase === "finished" || options.completedProposal
+				? "successful"
+				: "partial");
 		const outcome = events.at(-1)?.at;
 		const report = buildReport({
 			version: 1,

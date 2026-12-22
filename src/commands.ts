@@ -12,8 +12,7 @@ import {
 import { bounded, draft } from "./candidate-evidence.ts";
 import { allowedMain, candidate, candidateHead } from "./candidate.ts";
 import { object } from "./compare.ts";
-import { base } from "./github.ts";
-import { file, requireValid as check } from "./signal.ts";
+import { analysis, file, requireValid as check } from "./signal.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -201,6 +200,7 @@ async function liveSummary(
 			return `${id} live local checkpoint ${seq}. Comparison not verified. PR readiness withheld.`;
 		}
 	}
+	let proposal: { test: string; replacement: string } | undefined;
 	if (!status) {
 		check(kind === "proposal" || kind === "handoff");
 		const v = object(
@@ -216,16 +216,17 @@ async function liveSummary(
 		if (kind === "proposal") {
 			check(
 				v.runId === id &&
-					v.targetSha === base &&
+					typeof v.targetSha === "string" &&
 					v.location === file &&
 					v.gate === "OK" &&
 					v.decision === "withheld pending proof" &&
-					object(v.analysis).revision === base &&
 					typeof v.test === "string" &&
 					typeof v.replacement === "string",
 			);
+			analysis({ analyses: [v.analysis] }, v.targetSha);
 			validateTest(v.test);
 			validateReplacement("  if (minimum >= maximum) {", v.replacement);
+			proposal = { test: v.test, replacement: v.replacement };
 		} else {
 			const r = object(v.record),
 				c = object(r.checkpoint);
@@ -239,17 +240,28 @@ async function liveSummary(
 					c.completedNodeIds.includes("author"),
 			);
 			validateTest(r.test);
-			if (edition) await regenerateLive(id, kind, c);
+			if (edition) await regenerateLive(id, kind, { handoff: c });
 		}
 	}
-	if (edition && kind === "proposal") await regenerateLive(id, kind);
+	if (edition && proposal) await regenerateLive(id, kind, { proposal });
 	return `${id} live local ${kind}. Comparison not verified. PR readiness withheld.`;
 }
-async function regenerateLive(id: string, kind: string, handoff?: unknown) {
+async function regenerateLive(
+	id: string,
+	kind: string,
+	{
+		handoff,
+		proposal,
+	}: {
+		handoff?: unknown;
+		proposal?: { test: string; replacement: string };
+	} = {},
+) {
 	const dir = `${root}/probe-${id}`;
 	let seq = 0,
 		count = 0,
 		cp: unknown,
+		completedProposal = false,
 		record = `${dir}/${kind === "proposal" ? "proposal" : "invocation"}.json`;
 	for await (const entry of await opendir(dir)) {
 		check(++count <= 4096);
@@ -272,6 +284,13 @@ async function regenerateLive(id: string, kind: string, handoff?: unknown) {
 			);
 			cp = v.checkpoint;
 			record = path;
+			if (proposal) {
+				check(
+					v.test === proposal.test && v.replacement === proposal.replacement,
+				);
+				// Older recovery ran the proposal write directly from a saved guard.
+				completedProposal = object(cp).phase === "after_superstep";
+			}
 		} else if (handoff) {
 			check(v.runId === id && digest(v.checkpoint) === digest(handoff));
 			cp = handoff;
@@ -346,6 +365,7 @@ async function regenerateLive(id: string, kind: string, handoff?: unknown) {
 	await checkpointEdition(id, cp, true, {
 		record,
 		...(kind === "proposal" ? {} : { status: "partial" as const }),
+		completedProposal,
 	});
 	return seq;
 }

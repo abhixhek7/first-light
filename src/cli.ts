@@ -1,6 +1,6 @@
 import { offline, signal } from "../test/fixture.ts";
 import { acquireResume, digest, load, save } from "./checkpoint.ts";
-import { command, offlineShift } from "./commands.ts";
+import { command, offlineEdition, offlineShift } from "./commands.ts";
 import { recoveryWorkflow } from "./workflow.ts";
 
 async function main(args: string[]) {
@@ -38,7 +38,17 @@ async function main(args: string[]) {
 			if (event.kind !== "workflow.checkpointed") return;
 			if (!event.checkpoint) throw Error("Missing Omega checkpoint");
 			id ??= event.workflowRunId;
-			await save(id, graph, signal, event.checkpoint);
+			await save(
+				id,
+				graph,
+				signal,
+				event.checkpoint,
+				Boolean(
+					shift &&
+						!remaining &&
+						event.checkpoint.nextNodeIds.includes("decision"),
+				),
+			);
 			if (
 				fresh &&
 				(!shift || !remaining) &&
@@ -59,11 +69,13 @@ async function main(args: string[]) {
 		if (shift && !drain.signal.aborted) {
 			if (run.status !== "succeeded" || run.id !== id)
 				throw Error("Offline shift failed");
+			await offlineEdition(run.id);
 			console.log(`Finished offline. Run ID: ${id}`);
 			return;
 		}
 		if (!drain.signal.aborted || run.status !== "waiting" || run.id !== id)
 			throw Error(`Unexpected recovery outcome: ${run.status}`);
+		if (shift) await offlineEdition(run.id);
 		if (shift) console.log("Offline fixture budget exhausted.");
 		console.log(`Paused after boundary. Run ID: ${id}`);
 	} else {
@@ -78,6 +90,7 @@ async function main(args: string[]) {
 			);
 			if (run.status !== "succeeded")
 				throw Error(`Resume ended: ${run.status}`);
+			await offlineEdition(id);
 			console.log(`Run ${id}:`, run.output);
 		} finally {
 			await release();

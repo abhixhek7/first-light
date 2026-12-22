@@ -61,6 +61,39 @@ test("local commands inspect only validated recovery state", async (t) => {
 	])
 		assert.equal(shift(false, ...args), "Invalid offline shift options");
 	assert.deepEqual(await readdir(root), []);
+	assert.match(
+		invoke(
+			false,
+			"shift",
+			"--live",
+			"--target",
+			join(cwd, "absent"),
+			"--tirion",
+			process.execPath,
+		),
+		/Live probe failed/,
+	);
+	const failedId = invoke(true, "runs");
+	const failedPath = join(root, `morning-${failedId}`, "morning.json");
+	const failedBytes = await readFile(failedPath, "utf8");
+	const failed = JSON.parse(failedBytes).evidence;
+	assert.equal(failed.reason, "checkout");
+	assert.equal(failed.status, "failed");
+	assert.ok(failed.end && failed.end >= failed.start);
+	invoke(true, "report", "--run-id", failedId);
+	assert.equal(await readFile(failedPath, "utf8"), failedBytes);
+	const terminalFile = join(root, `probe-${failedId}`, "invocation.json");
+	const { terminal } = JSON.parse(await readFile(terminalFile, "utf8"));
+	terminal.checkpointDigest = digest({ unrelated: true });
+	await writeFile(
+		terminalFile,
+		JSON.stringify({ terminal, checksum: digest(terminal) }),
+	);
+	assert.equal(
+		invoke(false, "report", "--run-id", failedId),
+		"Invalid live evidence",
+	);
+	assert.equal(await readFile(failedPath, "utf8"), failedBytes);
 	const paused = shift(true, "--queue", "[offline-recovery]", "--budget", "1");
 	assert.match(paused, /budget exhausted/);
 	assert.deepEqual(paused.match(/Offline fixture call: \w+/g), [
@@ -68,10 +101,22 @@ test("local commands inspect only validated recovery state", async (t) => {
 	]);
 	const pausedId = /Run ID: (\S+)/.exec(paused)?.[1];
 	assert.ok(pausedId);
+	const edition = async (id: string) =>
+		JSON.parse(
+			await readFile(join(root, `morning-${id}`, "morning.json"), "utf8"),
+		);
+	const pausedEdition = await edition(pausedId);
+	assert.equal(pausedEdition.evidence.status, "partial");
+	assert.equal(pausedEdition.evidence.reason, "budget paused");
+	assert.equal(pausedEdition.evidence.end, null);
+	invoke(true, "report", "--run-id", pausedId);
+	assert.deepEqual(await edition(pausedId), pausedEdition);
+	assert.deepEqual(pausedEdition.unresolved, ["decision", "draft"]);
 	const saved = JSON.parse(invoke(true, "verify", "--run-id", pausedId));
 	assert.deepEqual(saved.completedIds, ["signal", "boundary"]);
 	assert.equal(saved.next, "decision");
 	const resumed = invoke(true, "resume", "--run-id", pausedId);
+	assert.equal((await edition(pausedId)).evidence.status, "successful");
 	assert.deepEqual(resumed.match(/Offline fixture call: \w+/g), [
 		"Offline fixture call: decision",
 	]);

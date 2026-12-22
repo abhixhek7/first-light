@@ -1,0 +1,183 @@
+{
+  "version": 1,
+  "evidence": {
+    "version": 1,
+    "runId": "workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0",
+    "repo": "abhixhek7/first-light-target",
+    "provenance": "historical comparison/recovery",
+    "status": "comparison proved",
+    "start": "2026-12-21T04:35:44.432Z",
+    "end": "2026-12-21T04:36:23.090Z",
+    "planned": 4,
+    "tasks": [
+      "signal",
+      "author",
+      "guard",
+      "proposal"
+    ],
+    "events": [
+      {
+        "at": "2026-12-21T04:35:44.432Z",
+        "task": "signal",
+        "kind": "started",
+        "evidence": ".first-light/probe-workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0/checkpoint-1.json"
+      },
+      {
+        "at": "2026-12-21T04:35:44.437Z",
+        "task": "signal",
+        "kind": "completed",
+        "evidence": ".first-light/probe-workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0/checkpoint-1.json"
+      },
+      {
+        "at": "2026-12-21T04:35:44.447Z",
+        "task": "author",
+        "kind": "started",
+        "evidence": ".first-light/probe-workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0/checkpoint-2.json"
+      },
+      {
+        "at": "2026-12-21T04:35:49.739Z",
+        "task": "author",
+        "kind": "completed",
+        "evidence": ".first-light/probe-workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0/checkpoint-2.json"
+      },
+      {
+        "at": "2026-12-21T04:35:49.739Z",
+        "task": "author",
+        "kind": "handoff",
+        "evidence": ".first-light/probe-workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0/handoff.json"
+      },
+      {
+        "at": "2026-12-21T04:35:49.739Z",
+        "task": "author",
+        "kind": "paused",
+        "evidence": ".first-light/probe-workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0/handoff.json"
+      },
+      {
+        "at": "2026-12-21T04:36:18.164Z",
+        "task": "guard",
+        "kind": "resumed",
+        "evidence": ".first-light/probe-workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0/checkpoint-3.json"
+      },
+      {
+        "at": "2026-12-21T04:36:18.164Z",
+        "task": "guard",
+        "kind": "started",
+        "evidence": ".first-light/probe-workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0/checkpoint-3.json"
+      },
+      {
+        "at": "2026-12-21T04:36:23.067Z",
+        "task": "guard",
+        "kind": "completed",
+        "evidence": ".first-light/probe-workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0/checkpoint-3.json"
+      },
+      {
+        "at": "2026-12-21T04:36:23.083Z",
+        "task": "proposal",
+        "kind": "started",
+        "evidence": ".first-light/probe-workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0/checkpoint-4.json"
+      },
+      {
+        "at": "2026-12-21T04:36:23.085Z",
+        "task": "proposal",
+        "kind": "completed",
+        "evidence": ".first-light/probe-workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0/checkpoint-4.json"
+      }
+    ],
+    "main": {
+      "revision": "c126465c9386f9ce7ef55286f493966f8c5ff399",
+      "status": "passed",
+      "evidence": "https://github.com/abhixhek7/first-light-target/actions/runs/50832356591"
+    },
+    "candidate": {
+      "revision": "59061e151c39c02e5c674b8341cf82fc21a58d6f",
+      "status": "passed",
+      "evidence": "https://github.com/abhixhek7/first-light-target/actions/runs/50824080513"
+    },
+    "proofBase": {
+      "revision": "3aef7aa1474296bb8cfc74ae96ce8add737d4c8c",
+      "status": "passed",
+      "evidence": "https://github.com/abhixhek7/first-light-target/actions/runs/50651266963"
+    },
+    "reason": null,
+    "comparison": {
+      "revision": "3aef7aa1474296bb8cfc74ae96ce8add737d4c8c",
+      "contract": "Throws an error if the minimum is greater than or equal to the maximum.",
+      "before": "  if (minimum >= maximum) {",
+      "after": "  if (minimum > maximum) {",
+      "originalContext": "expect(() => inRange(1, 5, 2))",
+      "oldAssertion": "Equal-bounds assertion absent",
+      "assertion": "it('rejects equal numeric bounds', () => { expect(() => inRange(1, 5, 5)).toThrow(); });",
+      "originalClean": {
+        "passed": 5377,
+        "failed": 0,
+        "skipped": 1,
+        "todo": 0
+      },
+      "originalMutant": {
+        "passed": 5377,
+        "failed": 0,
+        "skipped": 1,
+        "todo": 0
+      },
+      "augmentedClean": {
+        "passed": 5378,
+        "failed": 0,
+        "skipped": 1,
+        "todo": 0
+      },
+      "augmentedMutant": {
+        "passed": 5377,
+        "failed": 1,
+        "skipped": 1,
+        "todo": 0
+      },
+      "rerun": {
+        "passed": 5378,
+        "failed": 0,
+        "skipped": 1,
+        "todo": 0
+      },
+      "proof": "https://github.com/abhixhek7/first-light/actions/runs/50729594138",
+      "verdict": "comparison proved"
+    },
+    "blocker": null,
+    "links": [
+      {
+        "label": "source",
+        "href": "https://github.com/abhixhek7/first-light-target/blob/3aef7aa1474296bb8cfc74ae96ce8add737d4c8c/src/math/inRange.ts#L48"
+      },
+      {
+        "label": "test",
+        "href": "https://github.com/abhixhek7/first-light-target/blob/59061e151c39c02e5c674b8341cf82fc21a58d6f/src/math/inRange.spec.ts"
+      },
+      {
+        "label": "diff",
+        "href": "https://github.com/abhixhek7/first-light-target/pull/1/files"
+      },
+      {
+        "label": "commit",
+        "href": "https://github.com/abhixhek7/first-light-target/commit/59061e151c39c02e5c674b8341cf82fc21a58d6f"
+      },
+      {
+        "label": "analysis",
+        "href": "https://sonarcloud.io/dashboard?id=abhixhek7_first-light-target&pullRequest=1"
+      },
+      {
+        "label": "log",
+        "href": ".first-light/probe-workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0/checkpoint-5.json"
+      },
+      {
+        "label": "draft PR",
+        "href": "https://github.com/abhixhek7/first-light-target/pull/1"
+      },
+      {
+        "label": "contract",
+        "href": "https://github.com/abhixhek7/first-light-target/blob/3aef7aa1474296bb8cfc74ae96ce8add737d4c8c/docs/reference/math/inRange.md#L62"
+      }
+    ],
+    "record": "https://github.com/abhixhek7/first-light/actions/runs/50729594138"
+  },
+  "elapsedMs": 38658,
+  "unresolved": [],
+  "reproduction": "npm run morning:render -- --record docs/morning-example/morning.json --out docs/morning-example"
+}

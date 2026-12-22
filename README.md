@@ -2,7 +2,7 @@
 
 First Light helps maintainers decide what to test next. Coverage alone does not show whether a test catches a change in behavior.
 
-The separate [First Light test target](https://github.com/abhixhek7/first-light-target) is based on [es-toolkit](https://github.com/toss/es-toolkit) by Toss and its contributors. First Light includes no es-toolkit source. The target retains its own MIT license and notices.
+The separate [First Light test target](https://github.com/abhixhek7/first-light-target) is based on [es-toolkit](https://github.com/toss/es-toolkit) by Toss and its contributors. The sample edition links to the target source and quotes the tested guard. The target retains its own MIT license and notices.
 
 ## Setup
 
@@ -11,6 +11,41 @@ Use Node.js 24.16.0 and npm 11.13.0. Run `npm ci --ignore-scripts`.
 Run `npm run recovery` to try the offline example. The first agent proposes a test case. Omega saves a checkpoint when the first agent finishes. It pauses at that checkpoint before the second agent starts. Use one local user and run only one process at a time. Copy the printed run ID. In the same directory, run `npm run resume -- --run-id ID` with that ID. A second agent reads the original evidence and writes a short draft. It does not repeat the first agent's work.
 
 Run `npm run lint`, `npm run typecheck`, and `npm test` for local checks. Use `npm run coverage` to run the tests with coverage and write `lcov.info`.
+
+## Local morning edition
+
+`npm run shift -- --offline`, `npm run resume -- --run-id ID` and `npm run report -- --run-id ID` write `.first-light/morning-ID/`. A budget pause also produces an edition. Empty queues and zero budgets start nothing. `status` and `verify` do not render. Live shift and live resume use the same edition directory keyed by the original probe ID. A local failure signal is not a hosted verdict. An interrupted process can leave only a checkpoint. Use `report` after stopping other writers. Manual report regeneration does not acquire the resume lock. A live failure at a validated checkpoint records its terminal receipt under the existing lock. The success edition is written after release. The interval covers recorded steps, not time through a later scan.
+
+Copy `morning.html`, `morning.md`, `morning.json` and `run-log.html` together. Evidence filenames in the edition are labels, not downloads. Keep the raw checkpoint and proof archive private. To replay a frozen record, create a separate ordinary directory under your control and run `npm run morning:render -- --record FILE --out DIR`. Use an existing directory without links or concurrent writers. The renderer replaces only its four named outputs. This is an operator-attested snapshot, not a live check, signature or publication.
+
+### Frozen input version 1
+
+Supply a JSON object or the emitted version 1 manifest containing `evidence`. Derived fields are recalculated. The record contains these fields.
+
+| Field | Contents |
+| --- | --- |
+| `version`, `runId`, `repo`, `record` | Integer `1`, original `workflow_run_` UUID, approved repository slug and a scoped evidence reference |
+| `provenance`, `status` | `offline fixture`, `short live probe` or `historical comparison/recovery`. Status is `successful`, `partial`, `failed`, `interrupted`, `stale gate`, `no findings` or `comparison proved`. No findings requires recorded execution. |
+| `start`, `end` | UTC ISO timestamps with milliseconds or JSON null when unavailable |
+| `planned`, `tasks`, `events` | Number of distinct planned task IDs, their ordered array and chronological `{at,task,kind,evidence}` rows. Kinds include `started`, `completed`, `checkpoint`, `paused`, `resumed`, `handoff`, `blocked` and `failed`. Missing time is null. |
+| `main`, `candidate`, `proofBase` | Independent past `{revision,status,evidence}` snapshots or null. Use full lowercase commit IDs. Status is `passed`, `failed`, `stale` or `unknown`. |
+| `links` | Optional keyed `source`, `test`, `diff`, `commit`, `analysis`, `log`, `contract` and `draft PR` links or the emitted ordered label/href rows |
+| `comparison` | Optional `revision`, `contract`, `before`, `after`, `oldAssertion`, `originalContext`, exact proposed `assertion`, `proof` run URL and `verdict` of `comparison proved`. Supply `originalClean`, `originalMutant`, `augmentedClean`, `augmentedMutant` and optional clean `rerun`, each with integer `passed`, `failed`, `skipped` and `todo` counts. |
+| `reason`, `blocker` | Optional `budget paused` reason or a fixed failure phase such as `analysis` or `author agent (output rejected)`. Older records may say `probe stopped`. Include `{reason,question,evidence}` only for a recorded missing contract, revision or gate. |
+
+### Historical sample handoff
+
+Read the [HTML edition](docs/morning-example/morning.html) or [Markdown edition](docs/morning-example/morning.md). From the project root, regenerate the four local files without logging in.
+
+```sh
+npm run morning:render -- --record docs/morning-example/morning.json --out docs/morning-example
+```
+
+This replays the recorded First Light target comparison. It does not rerun the target tests or query today's gates. Review current main and candidate checks separately.
+
+Tirion authored the renderer. Codex review and operator verification are separate from authorship. The operator prepares the sample and controls publication. Start with the digest-matched original ZIP, artifact and workflow run identified under Stage 4 operator publication below. Use its actual trial counts, the exact local proposal, pinned contract and original spec. Record `originalContext` as `expect(() => inRange(1, 5, 2))` only after checking the reversed-bounds test and absence of an equality assertion. Bind `proofBase` and source links to `3aef7aa1474296bb8cfc74ae96ce8add737d4c8c`.
+
+Use the stored signal, author, guard and proposal checkpoints. Distinguish the author pause and fresh-process resume within that probe. Do not add the separate crash drill. Collect separate verified receipts for main `c126465c9386f9ce7ef55286f493966f8c5ff399` and candidate `59061e151c39c02e5c674b8341cf82fc21a58d6f`. Link the draft PR and its files separately. The later comparison and candidate scan belong in evidence links, not the probe interval. Neither receipt establishes readiness today.
 
 ## Recover an interrupted offline resume
 
@@ -129,13 +164,13 @@ Use existing sign-in and no paid service. Supply `FIRST_LIGHT_GITHUB_TOKEN` only
 npm --silent run stage4:publish -- --run-id ID --proof FILE --target PATH
 ```
 
-Use the full `workflow_run_<UUID>` from the proven proposal. The stable branch is `first-light/stage4-recovery-<UUID>`. For the authorized kill and restart, use the identical command and preserve the run directory. Compare process IDs, checkpoint, completed count and PR number. An issued write with no visible result stops for operator inspection. Never reset the journal to retry. An open draft and a green base do not establish candidate readiness. Candidate verification belongs to a separate trusted workflow. No merge, model run or Stage 5 action is authorized.
+Use the full `workflow_run_<UUID>` from the proven proposal. The stable branch is `first-light/stage4-recovery-<UUID>`. For the authorized kill and restart, use the identical command and preserve the run directory. Compare process IDs, checkpoint, completed count and PR number. An issued write with no visible result stops for operator inspection. Never reset the journal to retry. An open draft and a green base do not establish candidate readiness. Candidate verification belongs to a separate trusted workflow. This publication command applies to the single approved Stage 4 draft.
 
 ## Limitations
 
 The offline recovery example uses invented evidence and fixed replies to demonstrate checkpoint and resume behavior. It needs no credentials, does not inspect or edit the target, and calls neither Sonar nor a live model.
 
-Target `main` CI run `50651266963` analyzed the pinned target commit `3aef7aa1474296bb8cfc74ae96ce8add737d4c8c`. Sonar analysis `e49bb0d0-9d84-4345-a249-404e96aba04f` reported gate `OK` for that revision. The gate describes the target before any proposed change. It does not show that a proposed assertion catches the mutation. That requires a successful Stage 2 comparison on the same revision. No successful live comparison is reported here.
+Target `main` CI run `50651266963` analyzed the pinned target commit `3aef7aa1474296bb8cfc74ae96ce8add737d4c8c`. Sonar analysis `e49bb0d0-9d84-4345-a249-404e96aba04f` reported gate `OK` for that revision. The gate describes the target before any proposed change. It does not show that a proposed assertion catches the mutation. That requires a successful Stage 2 comparison on the same revision. The historical morning edition links to the recorded five-trial comparison on that exact revision.
 
 ## Tool disclosures
 

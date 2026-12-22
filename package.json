@@ -8,6 +8,7 @@
   "packageManager": "npm@11.13.0",
   "engines": { "node": "24.16.0", "npm": "11.13.0" },
   "scripts": {
+    "morning:render": "node src/morning-cli.ts",
     "doctor": "node src/cli.ts doctor",
     "shift": "node src/cli.ts shift",
     "status": "node src/cli.ts status",
@@ -20,8 +21,8 @@
     "stage4:publish": "node src/publish.ts",
     "typecheck": "tsc --noEmit",
     "probe": "node src/live.ts",
-    "test": "node --test test/workflow.test.ts test/live.test.ts test/proof.test.ts test/runner.test.ts test/integration.test.ts test/publication.test.ts",
-    "coverage": "node --experimental-test-coverage --test-coverage-include=src/**/*.ts --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info --test test/workflow.test.ts test/live.test.ts test/proof.test.ts test/runner.test.ts test/integration.test.ts test/publication.test.ts",
+    "test": "node --test test/workflow.test.ts test/live.test.ts test/proof.test.ts test/runner.test.ts test/integration.test.ts test/publication.test.ts test/morning.test.ts",
+    "coverage": "node --experimental-test-coverage --test-coverage-include=src/**/*.ts --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info --test test/workflow.test.ts test/live.test.ts test/proof.test.ts test/runner.test.ts test/integration.test.ts test/publication.test.ts test/morning.test.ts",
     "lint": "biome lint .",
     "format": "biome format --write ."
   },

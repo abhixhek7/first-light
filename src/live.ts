@@ -56,10 +56,17 @@ function outside(target: string, path: string) {
 	return isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`);
 }
 
+export type ProbeObserver = (
+	id: string,
+	sequence: number,
+	checkpoint: AgentWorkflowCheckpoint | undefined,
+) => void;
 export async function probe(
 	args: string[],
 	phase: (name: string) => void,
 	artifacts = ".first-light",
+	observe?: ProbeObserver,
+	onLockedFailure?: () => Promise<void>,
 ) {
 	const [flag, path, option, exe, action, resumeId] = args;
 	requireValid(
@@ -75,6 +82,7 @@ export async function probe(
 			exe &&
 			isAbsolute(exe),
 	);
+	phase("checkout");
 	const target = await realpath(path);
 	requireValid(target === resolve(path));
 	requireValid(
@@ -101,6 +109,7 @@ export async function probe(
 				phase,
 				action === "--pause-after-author",
 				reserve,
+				observe,
 			);
 		const dir = join(artifacts, `probe-${resumeId}`);
 		requireValid((await lstat(dir)).isDirectory());
@@ -114,12 +123,24 @@ export async function probe(
 			files.length > 0 &&
 				files.every((_, i) => present.has(`checkpoint-${i + 1}.json`)),
 		);
-		return await runWorkflow(signal, exe, artifacts, phase, false, reserve, {
-			id: resumeId,
-			dir,
-			handoff: names.includes("handoff.json"),
-			checkpoints: files.length,
-		});
+		return await runWorkflow(
+			signal,
+			exe,
+			artifacts,
+			phase,
+			false,
+			reserve,
+			observe,
+			{
+				id: resumeId,
+				dir,
+				handoff: names.includes("handoff.json"),
+				checkpoints: files.length,
+			},
+		);
+	} catch (error) {
+		if (lock) await onLockedFailure?.();
+		throw error;
 	} finally {
 		if (lock) await rmdir(lock);
 	}
@@ -164,6 +185,7 @@ async function runWorkflow(
 	phase: (name: string) => void,
 	pause: boolean,
 	reserve: (dir: string) => Promise<void>,
+	observe?: ProbeObserver,
 	resume?: { id: string; dir: string; checkpoints: number; handoff: boolean },
 ) {
 	let dir = resume?.dir;
@@ -224,6 +246,7 @@ async function runWorkflow(
 				await mkdir(candidate, { mode: 0o700 });
 				await reserve(candidate);
 				dir = candidate;
+				observe?.(runId, 0, undefined);
 			}
 			phase("workflow");
 			if (event.kind !== "workflow.checkpointed") return;
@@ -243,6 +266,7 @@ async function runWorkflow(
 				...record,
 				checksum: digest(record),
 			});
+			observe?.(runId!, checkpoints, event.checkpoint);
 			if (pause && event.checkpoint.nextNodeIds.includes("guard")) {
 				boundary = event.checkpoint;
 				drain.abort();
@@ -329,6 +353,7 @@ async function runWorkflow(
 				);
 		}
 	}
+	if (resume && checkpoint) observe?.(resume.id, checkpoints, checkpoint);
 	const run =
 		replacement && resume
 			? undefined

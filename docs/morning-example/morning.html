@@ -1,0 +1,54 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>FIRST LIGHT · 07:00</title><style>*{box-sizing:border-box}html{background:#f8f3e7;color:#211c17;font:17px/1.55 system-ui,sans-serif}body{font-variant-numeric:tabular-nums;max-width:54rem;margin:auto;padding:clamp(1rem,4vw,4rem);overflow-wrap:anywhere}header,section{padding:1.5rem 0;border-bottom:1px solid #897d69}h1,h2,.result{font-family:Georgia,serif;line-height:1.1}h1{font-size:clamp(2rem,6vw,4.2rem);margin:.25em 0;letter-spacing:-.05em}h2,.result{font-size:clamp(1.7rem,4vw,3rem)}a,summary{color:#a23d14}a:focus-visible,summary:focus-visible{outline:3px solid #a23d14;outline-offset:3px}.skip:not(:focus){position:absolute;clip-path:inset(100%)}.coffee{border-top:4px solid #a23d14}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.5rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.4rem;border-bottom:1px solid #897d69}.rail{position:relative;margin:1rem .5rem;height:1px;background:#897d69}.rail i{position:absolute;width:.55rem;height:.55rem;background:#a23d14;border-radius:50%;transform:translate(-50%,-50%)}@media(max-width:42rem){.grid{display:block}td,th{padding:.2rem;font-size:.94rem}}header{padding:.6rem 0 1rem}header small{display:block}header p,.coffee p{margin:.45rem 0}.coffee{border-top:1px solid #b65c33;padding:1rem 0}.coffee h2{font-size:1.35rem;margin:0 0 .6rem}section>a{display:block;margin:.4rem 0}thead th,td{white-space:nowrap}td{text-align:right}.entry{display:grid;grid-template-columns:6rem 1fr;gap:.5rem;margin:.35rem 0}.rail{margin:1.4rem .5rem}@media(max-width:42rem){th,td{font-size:.82rem;padding:.3rem .2rem}}@media print{html{background:white;color:black}.skip,.rail,details{display:none}section{break-inside:avoid}body{padding:0}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}</style></head><body><a class="skip" href="#edition">Skip to edition</a><main id="edition"><article><header><strong>First Light</strong><small>2026-12-21 · 07:00 edition · abhixhek7/first-light-target</small><small>10:05:44.432 — 10:06:23.090 IST · 38.658 s</small><h1>The existing suite passed the equal-bounds mutation</h1><p>Equal bounds should throw.</p></header>
+
+<section class="coffee"><h2>Before your first coffee</h2><a href="https://github.com/abhixhek7/first-light-target/pull/1">Review the draft assertion</a>
+<p>Would rerunning the comparison on newer main give the same result?</p>
+<p>Risk — The old suite did not distinguish equal bounds.</p>
+<p>Uncertainty — historical comparison/recovery. No qualifying unattended run yet. Current gate freshness is unverified.</p></section>
+
+<section class=""><h2>What slipped through</h2><p>Recorded proof snapshot at 3aef7aa1474296bb8cfc74ae96ce8add737d4c8c</p>
+<p>Throws an error if the minimum is greater than or equal to the maximum.</p>
+<pre><code>-  if (minimum &gt;= maximum) {
++  if (minimum &gt; maximum) {</code></pre>
+<pre><code>expect(() =&gt; inRange(1, 5, 2))
+Equal-bounds assertion absent</code></pre>
+<pre><code>it(&#39;rejects equal numeric bounds&#39;, () =&gt; { expect(() =&gt; inRange(1, 5, 5)).toThrow(); });</code></pre>
+<p>The one expected failure detects the deliberate mutation.</p>
+<table><thead><tr><th scope="col">Trial</th><th scope="col">Passed</th><th scope="col">Failed</th><th scope="col">Skipped</th><th scope="col">Todo</th></tr></thead><tbody><tr><th scope="row" aria-label="Original clean">Original clean</th><td>5377</td><td>0</td><td>1</td><td>0</td></tr><tr><th scope="row" aria-label="Original mutation">Original mutation</th><td>5377</td><td>0</td><td>1</td><td>0</td></tr><tr><th scope="row" aria-label="Proposed clean">Proposed clean</th><td>5378</td><td>0</td><td>1</td><td>0</td></tr><tr><th scope="row" aria-label="Proposed mutation (one expected failure)">Proposed mutation</th><td>5377</td><td>1</td><td>1</td><td>0</td></tr><tr><th scope="row" aria-label="Clean rerun">Clean rerun</th><td>5378</td><td>0</td><td>1</td><td>0</td></tr></tbody></table>
+<div class="grid"><details><summary>Original recorded view</summary><pre><code>expect(() =&gt; inRange(1, 5, 2))
+Equal-bounds assertion absent</code></pre><p>Original clean — 5377 passed, 0 failed, 1 skipped, 0 todo</p><p>Original mutation — 5377 passed, 0 failed, 1 skipped, 0 todo</p></details><details><summary>Proposed recorded view</summary><pre><code>it(&#39;rejects equal numeric bounds&#39;, () =&gt; { expect(() =&gt; inRange(1, 5, 5)).toThrow(); });</code></pre><p>Proposed clean — 5378 passed, 0 failed, 1 skipped, 0 todo</p><p>Proposed mutation (one expected failure) — 5377 passed, 1 failed, 1 skipped, 0 todo</p><p>Clean rerun — 5378 passed, 0 failed, 1 skipped, 0 todo</p></details></div>
+<a href="https://github.com/abhixhek7/first-light/actions/runs/50729594138">Comparison proof</a></section>
+
+<section class=""><h2>While you slept</h2><p>historical comparison/recovery. No overnight credit. 4/4 planned tasks completed.</p>
+<p>Historical resumed probe · recorded events in IST</p>
+<div class="rail" aria-hidden="true"><i style="left:0%"></i><i style="left:0.012935606550591157%"></i><i style="left:0.038806819651773475%"></i><i style="left:13.729852792797454%"></i><i style="left:87.26877603290818%"></i><i style="left:99.95343181641788%"></i><i style="left:99.99482575737976%"></i><i style="left:100%"></i></div>
+<div class="entry"><span title="2026-12-21 10:05:44.432 IST">10:05:44.432</span><a href="run-log.html#event-1">signal · started</a></div>
+<div class="entry"><span title="2026-12-21 10:05:44.437 IST">10:05:44.437</span><a href="run-log.html#event-2">signal · completed · 0.005 s</a></div>
+<div class="entry"><span title="2026-12-21 10:05:44.447 IST">10:05:44.447</span><a href="run-log.html#event-3">author · started</a></div>
+<div class="entry"><span title="2026-12-21 10:05:49.739 IST">10:05:49.739</span><a href="run-log.html#event-4">author · completed · 5.292 s</a></div>
+<div class="entry"><span title="2026-12-21 10:05:49.739 IST">10:05:49.739</span><a href="run-log.html#event-5">author · handoff</a></div>
+<div class="entry"><span title="2026-12-21 10:05:49.739 IST">10:05:49.739</span><a href="run-log.html#event-6">author · paused</a></div>
+<div class="entry"><span title="2026-12-21 10:06:18.164 IST">10:06:18.164</span><a href="run-log.html#event-7">guard · resumed</a></div>
+<div class="entry"><span title="2026-12-21 10:06:18.164 IST">10:06:18.164</span><a href="run-log.html#event-8">guard · started</a></div>
+<div class="entry"><span title="2026-12-21 10:06:23.067 IST">10:06:23.067</span><a href="run-log.html#event-9">guard · completed · 4.903 s</a></div>
+<div class="entry"><span title="2026-12-21 10:06:23.083 IST">10:06:23.083</span><a href="run-log.html#event-10">proposal · started</a></div>
+<div class="entry"><span title="2026-12-21 10:06:23.085 IST">10:06:23.085</span><a href="run-log.html#event-11">proposal · completed · 0.002 s</a></div>
+<p>Later evidence snapshots, outside the probe interval.</p>
+<p>main snapshot — passed at c126465c9386f9ce7ef55286f493966f8c5ff399 · <a href="https://github.com/abhixhek7/first-light-target/actions/runs/50832356591">Gate record</a></p>
+<p>candidate snapshot — passed at 59061e151c39c02e5c674b8341cf82fc21a58d6f · <a href="https://github.com/abhixhek7/first-light-target/actions/runs/50824080513">Gate record</a></p>
+<p>proof base snapshot — passed at 3aef7aa1474296bb8cfc74ae96ce8add737d4c8c · <a href="https://github.com/abhixhek7/first-light-target/actions/runs/50651266963">Gate record</a></p>
+<p>Unresolved tasks — none listed</p></section>
+
+<section class=""><h2>Check my work</h2><p>workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0</p>
+<a href="run-log.html">Run log</a>
+<a href="https://github.com/abhixhek7/first-light/actions/runs/50729594138">Run record</a>
+<a href="https://github.com/abhixhek7/first-light-target/blob/3aef7aa1474296bb8cfc74ae96ce8add737d4c8c/src/math/inRange.ts#L48">source</a>
+<a href="https://github.com/abhixhek7/first-light-target/blob/59061e151c39c02e5c674b8341cf82fc21a58d6f/src/math/inRange.spec.ts">test</a>
+<a href="https://github.com/abhixhek7/first-light-target/pull/1/files">diff</a>
+<a href="https://github.com/abhixhek7/first-light-target/commit/59061e151c39c02e5c674b8341cf82fc21a58d6f">commit</a>
+<a href="https://sonarcloud.io/dashboard?id=abhixhek7_first-light-target&amp;pullRequest=1">analysis</a>
+log (local evidence reference .first-light/probe-workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0/checkpoint-5.json)
+<a href="https://github.com/abhixhek7/first-light-target/pull/1">draft PR</a>
+<a href="https://github.com/abhixhek7/first-light-target/blob/3aef7aa1474296bb8cfc74ae96ce8add737d4c8c/docs/reference/math/inRange.md#L62">contract</a>
+<pre><code>npm run morning:render -- --record docs/morning-example/morning.json --out docs/morning-example</code></pre>
+<a href="morning.md">Markdown edition</a>
+<a href="morning.json">Frozen JSON record</a></section></article></main></body></html>

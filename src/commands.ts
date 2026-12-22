@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { offline, signal } from "../test/fixture.ts";
 import {
 	digest,
-	inspect,
+	inspected,
 	runIdPattern,
 	writeCheckpoint,
 } from "./checkpoint.ts";
@@ -14,9 +14,19 @@ import { allowedMain, candidate, candidateHead } from "./candidate.ts";
 import { object } from "./compare.ts";
 import { base } from "./github.ts";
 import { file, requireValid as check } from "./signal.ts";
-import { probe, validateReplacement, validateTest } from "./live.ts";
+import { randomUUID } from "node:crypto";
+import { mkdir, realpath } from "node:fs/promises";
+import { resolve } from "node:path";
+import {
+	type ProbeObserver,
+	probe,
+	validateReplacement,
+	validateTest,
+} from "./live.ts";
 import { recoveryWorkflow } from "./workflow.ts";
 
+import { failureReason } from "./morning.ts";
+import { checkpointEdition } from "./morning-cli.ts";
 const root = ".first-light";
 function missing(error: unknown) {
 	return error instanceof Error && "code" in error && error.code === "ENOENT";
@@ -83,7 +93,7 @@ async function state(id: string) {
 				used += bytesRead;
 			}
 			if (used !== info.size) throw Error();
-			return inspect(
+			return inspected(
 				bytes.toString("utf8", 0, used),
 				id,
 				digest({ workflow, agents }),
@@ -117,7 +127,12 @@ async function localLive(id: string) {
 		if (!missing(error)) throw Error("Live run unavailable");
 	}
 }
-async function liveSummary(id: string, kind: string, status: boolean) {
+async function liveSummary(
+	id: string,
+	kind: string,
+	status: boolean,
+	edition = false,
+) {
 	const dir = `${root}/probe-${id}`;
 	let published = false;
 	try {
@@ -152,7 +167,14 @@ async function liveSummary(id: string, kind: string, status: boolean) {
 		} catch (e) {
 			if (!missing(e)) throw e;
 		}
+		if (edition) await regenerateLive(id, kind);
 		return `${id} draft PR ${d.pr} completed=3 head=${d.head}. ${result} Readiness withheld.`;
+	}
+	if (edition && kind === "incomplete probe") {
+		const n = await regenerateLive(id, kind);
+		return n
+			? `${id} live local checkpoint ${n}. Comparison not verified. PR readiness withheld.`
+			: `${id} live local incomplete probe. Comparison not verified. PR readiness withheld.`;
 	}
 	if (kind === "incomplete probe") {
 		let seq = 0,
@@ -216,9 +238,119 @@ async function liveSummary(id: string, kind: string, status: boolean) {
 					c.completedNodeIds.includes("author"),
 			);
 			validateTest(r.test);
+			if (edition) await regenerateLive(id, kind, c);
 		}
 	}
+	if (edition && kind === "proposal") await regenerateLive(id, kind);
 	return `${id} live local ${kind}. Comparison not verified. PR readiness withheld.`;
+}
+async function regenerateLive(id: string, kind: string, handoff?: unknown) {
+	const dir = `${root}/probe-${id}`;
+	let seq = 0,
+		count = 0,
+		cp: unknown,
+		record = `${dir}/${kind === "proposal" ? "proposal" : "invocation"}.json`;
+	for await (const entry of await opendir(dir)) {
+		check(++count <= 4096);
+		const m = /^checkpoint-([1-9]\d{0,3})\.json$/.exec(entry.name);
+		if (m) seq = Math.max(seq, Number(m[1]));
+	}
+	if (seq) {
+		const path = `${dir}/checkpoint-${seq}.json`;
+		const { checksum, ...v } = object(
+			JSON.parse((await bounded(path, 16 * 1024 * 1024)).toString()),
+		);
+		if (checksum !== undefined) {
+			check(
+				checksum === digest(v) &&
+					v.sequence === seq &&
+					v.originalId === id &&
+					typeof v.runId === "string" &&
+					runIdPattern.test(v.runId) &&
+					(v.runId === id ? v.resumedFrom === undefined : v.resumedFrom === id),
+			);
+			cp = v.checkpoint;
+			record = path;
+		} else if (handoff) {
+			check(v.runId === id && digest(v.checkpoint) === digest(handoff));
+			cp = handoff;
+			record = `${dir}/handoff.json`;
+		} else {
+			check(
+				kind === "proposal" &&
+					typeof v.runId === "string" &&
+					runIdPattern.test(v.runId),
+			);
+			// An unbound legacy checkpoint is not evidence. Use the validated handoff only.
+			try {
+				const h = object(
+					JSON.parse(
+						(await bounded(`${dir}/handoff.json`, 16 * 1024 * 1024)).toString(),
+					),
+				);
+				const r = object(h.record),
+					c = object(r.checkpoint);
+				check(
+					h.checksum === digest(r) &&
+						r.runId === id &&
+						typeof r.test === "string" &&
+						c.phase === "after_superstep" &&
+						digest(c.nextNodeIds) === digest(["guard"]),
+				);
+				validateTest(r.test);
+				cp = c;
+				record = `${dir}/handoff.json`;
+			} catch (e) {
+				if (!missing(e)) throw e;
+			}
+		}
+	}
+	if (kind !== "proposal") {
+		try {
+			const v = object(
+				JSON.parse((await bounded(`${dir}/invocation.json`, 4096)).toString()),
+			);
+			const t = object(v.terminal);
+			check(
+				v.checksum === digest(t) &&
+					t.id === id &&
+					t.status === "failed" &&
+					t.reason === failureReason(t.reason) &&
+					(t.failedAt === undefined || typeof t.failedAt === "string") &&
+					typeof t.invoked === "string",
+			);
+			if (t.seq === seq) {
+				check(
+					t.checkpointDigest === undefined ||
+						t.checkpointDigest === (cp === undefined ? null : digest(cp)),
+				);
+				await checkpointEdition(id, cp, true, {
+					record,
+					status: "failed",
+					reason: failureReason(t.reason),
+					invoked: t.invoked,
+					failedAt: t.failedAt,
+				});
+				return seq;
+			}
+		} catch (e) {
+			if (!missing(e)) throw e;
+		}
+	}
+	if (!seq && handoff) {
+		cp = handoff;
+		record = `${dir}/handoff.json`;
+	}
+	check(seq || handoff || kind === "proposal");
+	await checkpointEdition(id, cp, true, {
+		record,
+		...(kind === "proposal" ? {} : { status: "partial" as const }),
+	});
+	return seq;
+}
+export async function offlineEdition(id: string) {
+	const { checkpoint, reason } = await state(id);
+	await checkpointEdition(id, checkpoint, false, { reason });
 }
 export function offlineShift(args: string[]) {
 	if (args[0] !== "shift" || args[1] !== "--offline") return;
@@ -241,6 +373,75 @@ export function offlineShift(args: string[]) {
 	return { queue: queue ?? ["offline-recovery"], budget: budget ?? 2 };
 }
 
+async function editionProbe(args: string[]) {
+	const invoked = new Date().toISOString();
+	let id: string | undefined,
+		cp: unknown,
+		seq = 0,
+		acquiring = false;
+	const observe: ProbeObserver = (original, n, checkpoint) => {
+		id = original;
+		seq = n;
+		cp = checkpoint;
+	};
+	let phase: string | undefined;
+	const stopped = async () => {
+		if (!id) return;
+		const terminal = {
+			id,
+			seq,
+			checkpointDigest: cp === undefined ? null : digest(cp),
+			invoked,
+			failedAt: new Date().toISOString(),
+			status: "failed" as const,
+			reason: failureReason(phase),
+		};
+		try {
+			await writeCheckpoint(`${root}/probe-${id}/invocation.json`, {
+				terminal,
+				checksum: digest(terminal),
+			});
+			await checkpointEdition(id, cp, true, {
+				...terminal,
+				record: `${root}/probe-${id}/${seq ? `checkpoint-${seq}` : "invocation"}.json`,
+			});
+		} catch {
+			throw Error("Cannot generate morning edition");
+		}
+	};
+	let output: string;
+	try {
+		output = await probe(
+			args,
+			(name) => {
+				acquiring = true;
+				phase = name;
+			},
+			root,
+			observe,
+			stopped,
+		);
+	} catch (error) {
+		if (
+			error instanceof Error &&
+			error.message === "Cannot generate morning edition"
+		)
+			throw error;
+		if (!id && acquiring && !args.includes("--resume")) {
+			await mkdir(root, { recursive: true });
+			check((await realpath(root)) === resolve(root));
+			id = `workflow_run_${randomUUID()}`;
+			await mkdir(`${root}/probe-${id}`, { mode: 0o700 });
+			await stopped();
+		}
+		throw Error("Live probe failed");
+	}
+	check(id);
+	await checkpointEdition(id, cp, true, {
+		record: `${root}/probe-${id}/checkpoint-${seq}.json`,
+	});
+	return output;
+}
 export async function command([name, ...args]: string[]) {
 	if (name === "resume" && args.includes("--live")) {
 		const [flag, id, mode, ...options] = args;
@@ -253,8 +454,13 @@ export async function command([name, ...args]: string[]) {
 		)
 			throw Error("Invalid live resume options");
 		try {
-			console.log(await probe([...options, "--resume", id], () => {}));
-		} catch {
+			console.log(await editionProbe([...options, "--resume", id]));
+		} catch (error) {
+			if (
+				error instanceof Error &&
+				error.message === "Cannot generate morning edition"
+			)
+				throw error;
 			throw Error("Live resume failed");
 		}
 		return true;
@@ -273,11 +479,7 @@ export async function command([name, ...args]: string[]) {
 			throw Error(
 				"Use shift --offline or shift --live --target PATH --tirion ABSOLUTE_EXE",
 			);
-		try {
-			console.log(await probe(args.slice(1), () => {}));
-		} catch {
-			throw Error("Live probe failed");
-		}
+		console.log(await editionProbe(args.slice(1)));
 		console.log("Hosted comparison pending. PR readiness withheld.");
 	} else if (name === "verify" || name === "status" || name === "report") {
 		let id = args[1];
@@ -300,14 +502,17 @@ export async function command([name, ...args]: string[]) {
 		const live = await localLive(id);
 		if (live) {
 			try {
-				console.log(await liveSummary(id, live, name === "status"));
+				console.log(
+					await liveSummary(id, live, name === "status", name === "report"),
+				);
 			} catch {
 				throw Error("Invalid live evidence");
 			}
 		} else {
-			const summary = await state(id);
+			const { summary, checkpoint, reason } = await state(id);
 			if (name === "report") {
 				try {
+					await checkpointEdition(id, checkpoint, false, { reason });
 					await writeCheckpoint(`${root}/${id}.report.json`, summary);
 				} catch {
 					throw Error("Cannot write recovery report");

@@ -85,11 +85,18 @@ export async function save(
 	graph: string,
 	input: Signal,
 	checkpoint: AgentWorkflowCheckpoint,
+	budgetPaused = false,
 ) {
 	const file = path(id);
 	if (digest(checkpoint.state.input) !== digest(input))
 		throw Error("Checkpoint input mismatch");
-	const record = { id, graph, input: digest(input), checkpoint };
+	const record = {
+		id,
+		graph,
+		input: digest(input),
+		checkpoint,
+		...(budgetPaused && { reason: "budget paused" }),
+	};
 	try {
 		await mkdir(".first-light", { recursive: true });
 		await writeCheckpoint(file, { record, checksum: digest(record) });
@@ -107,7 +114,7 @@ function checked(text: string, id: string, graph: string, input: Signal) {
 		record.input !== digest(input)
 	)
 		throw Error("Checkpoint identity mismatch");
-	return record.checkpoint as AgentWorkflowCheckpoint;
+	return record;
 }
 
 export function inspect(
@@ -116,7 +123,17 @@ export function inspect(
 	graph: string,
 	input: Signal,
 ) {
-	const cp = checked(text, id, graph, input);
+	return inspected(text, id, graph, input).summary;
+}
+
+export function inspected(
+	text: string,
+	id: string,
+	graph: string,
+	input: Signal,
+) {
+	const record = checked(text, id, graph, input);
+	const cp = record.checkpoint as AgentWorkflowCheckpoint;
 	const nodes = ["signal", "boundary", "decision", "draft"];
 	const outputs = cp.state.nodes;
 	const steps = cp.state.steps;
@@ -165,20 +182,29 @@ export function inspect(
 		)
 			throw Error("Invalid agent output");
 	}
+	const reason =
+		record.reason === "budget paused" && !finished && n === 2
+			? ("budget paused" as const)
+			: undefined;
 	return {
-		id,
-		mode: "offline",
-		phase: finished ? "finished" : "after_superstep",
-		completedCount: n,
-		completedIds: nodes.slice(0, n),
-		next: nodes[n] ?? null,
-		proof: "pending",
-		pr: "pending",
+		checkpoint: cp,
+		reason,
+		summary: {
+			id,
+			mode: "offline",
+			phase: finished ? "finished" : "after_superstep",
+			completedCount: n,
+			completedIds: nodes.slice(0, n),
+			next: nodes[n] ?? null,
+			proof: "pending",
+			pr: "pending",
+		},
 	};
 }
 
 export async function load(id: string, graph: string, input: Signal) {
-	const cp = checked(await readLocal(path(id)), id, graph, input);
+	const cp = checked(await readLocal(path(id)), id, graph, input)
+		.checkpoint as AgentWorkflowCheckpoint;
 	if (
 		cp.phase !== "after_superstep" ||
 		!cp.nextNodeIds.length ||

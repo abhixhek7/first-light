@@ -15,7 +15,8 @@ import { object } from "./compare.ts";
 import { base } from "./github.ts";
 import { file, requireValid as check } from "./signal.ts";
 import { randomUUID } from "node:crypto";
-import { mkdir, realpath } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import {
 	type ProbeObserver,
@@ -535,24 +536,33 @@ export async function command([name, ...args]: string[]) {
 			const file = fileURLToPath(
 				new URL("../test/workflow.test.ts", import.meta.url),
 			);
-			const result = spawnSync(
-				process.execPath,
-				[
-					"--test",
-					"--test-reporter=tap",
-					"--test-name-pattern=^(a new process resumes the saved boundary without calling its agent again|concurrent offline resume rejects the second decision worker)$",
-					file,
-				],
-				{
-					timeout: 180000,
-					env: {
-						PATH: process.env.PATH,
-						SystemRoot: process.env.SystemRoot,
-						TEMP: process.env.TEMP,
-						TMP: process.env.TMP,
-					},
-				},
+			const temp = await mkdtemp(
+				resolve(await realpath(tmpdir()), "first-light-judge-"),
 			);
+			let result: import("node:child_process").SpawnSyncReturns<Buffer>;
+			try {
+				result = spawnSync(
+					process.execPath,
+					[
+						"--test",
+						"--test-reporter=tap",
+						"--test-name-pattern=^(a new process resumes the saved boundary without calling its agent again|concurrent offline resume rejects the second decision worker)$",
+						file,
+					],
+					{
+						timeout: 180000,
+						env: {
+							PATH: process.env.PATH,
+							SystemRoot: process.env.SystemRoot,
+							TEMP: temp,
+							TMP: temp,
+							TMPDIR: temp,
+						},
+					},
+				);
+			} finally {
+				await rm(temp, { recursive: true, force: true });
+			}
 			if (
 				result.error ||
 				result.status !== 0 ||

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { object, spec } from "./compare.ts";
 import { requireValid as check } from "./signal.ts";
 
@@ -16,12 +15,6 @@ export function branchFor(id: string) {
 		),
 	);
 	return "first-light/stage4-recovery-" + id.slice(13);
-}
-function blob(text: string) {
-	return createHash("sha1")
-		.update(`blob ${Buffer.byteLength(text)}\0`)
-		.update(text)
-		.digest("hex");
 }
 export function github(token: string) {
 	check(token && !/\s/.test(token));
@@ -106,7 +99,20 @@ export function github(token: string) {
 			const branch = branchFor(id),
 				contents = `contents/${spec}`;
 			const get = (path: string) => request(repo, path);
-			async function checkTree(root: string, desiredText: string) {
+			async function readFileId(commit: string, expected: string) {
+				const content = object(await get(`${contents}?ref=${commit}`));
+				check(
+					content.type === "file" &&
+						content.path === spec &&
+						sha(content.sha) &&
+						content.encoding === "base64" &&
+						typeof content.content === "string" &&
+						content.content.replace(/\n/g, "") ===
+							Buffer.from(expected).toString("base64"),
+				);
+				return content.sha;
+			}
+			async function checkTree(root: string) {
 				let tree = root;
 				for (const part of spec.split("/")) {
 					check(sha(tree));
@@ -120,13 +126,10 @@ export function github(token: string) {
 					check(e && sha(e.sha));
 					tree = e.sha;
 					if (part === "inRange.spec.ts")
-						check(
-							e.type === "blob" &&
-								e.mode === "100644" &&
-								tree === blob(desiredText),
-						);
+						check(e.type === "blob" && e.mode === "100644");
 					else check(e.type === "tree" && e.mode === "040000");
 				}
+				return tree;
 			}
 			async function ref(name: string, missing = false) {
 				const value = await request(
@@ -182,7 +185,7 @@ export function github(token: string) {
 				async commit() {
 					await request(repo, contents, "PUT", {
 						branch,
-						sha: blob(original),
+						sha: await readFileId(base, original),
 						message: "Test equal numeric bounds",
 						content: Buffer.from(desired).toString("base64"),
 					});
@@ -200,22 +203,12 @@ export function github(token: string) {
 					);
 					const tree = object(object(c.commit).tree).sha;
 					check(sha(tree));
-					await checkTree(tree, desired);
+					const blobId = await checkTree(tree);
 					const f = object(c.files[0]);
 					check(
-						f.filename === spec &&
-							f.status === "modified" &&
-							f.sha === blob(desired),
+						f.filename === spec && f.status === "modified" && f.sha === blobId,
 					);
-					const content = object(await get(`${contents}?ref=${head}`));
-					check(
-						content.type === "file" &&
-							content.sha === blob(desired) &&
-							content.encoding === "base64" &&
-							typeof content.content === "string" &&
-							content.content.replace(/\n/g, "") ===
-								Buffer.from(desired).toString("base64"),
-					);
+					check((await readFileId(head, desired)) === blobId);
 				},
 				async draft() {
 					await request(repo, "pulls", "POST", {

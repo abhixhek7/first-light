@@ -16,7 +16,6 @@ import { base, branchFor, entry, github, repo } from "../src/github.ts";
 import { bind, evidence, reconcile } from "../src/publication.ts";
 import { hash, trials } from "../src/compare.ts";
 import { prepare } from "../src/proof.ts";
-import { createHash } from "node:crypto";
 import { journalValue } from "../src/candidate-evidence.ts";
 import {
 	checkReceiptFields,
@@ -553,6 +552,14 @@ test("fresh reconciliation adopts a successful POST despite lost response and re
 	await assert.rejects(restart());
 	assert.equal(posts, 1);
 });
+const specPath = "src/math/inRange.spec.ts";
+const baseFile = {
+	type: "file",
+	path: specPath,
+	encoding: "base64",
+	content: "YmVm\nb3Jl\n",
+	sha: "b".repeat(40),
+};
 test("write adapter can only create the pinned ref and replace the spec with a blob precondition", async (t) => {
 	const branch = branchFor(id),
 		original = "before",
@@ -560,13 +567,14 @@ test("write adapter can only create the pinned ref and replace the spec with a b
 		target = github("unused").target(id, original, desired);
 	const expected = [
 		["POST", "git/refs", { ref: `refs/heads/${branch}`, sha: base }],
+		["GET", `contents/${specPath}?ref=${base}`],
 		[
 			"PUT",
 			"contents/src/math/inRange.spec.ts",
 			{
 				branch,
 				message: "Test equal numeric bounds",
-				sha: createHash("sha1").update("blob 6\0before").digest("hex"),
+				sha: baseFile.sha,
 				content: Buffer.from(desired).toString("base64"),
 			},
 		],
@@ -577,12 +585,93 @@ test("write adapter can only create the pinned ref and replace the spec with a b
 		assert.equal(url, `https://api.github.com/repos/${repo}/${call[1]}`);
 		assert.equal(opts.method, call[0]);
 		assert.equal(opts.redirect, "error");
+		if (opts.method === "GET") {
+			assert.equal(opts.body, undefined);
+			return Response.json(baseFile);
+		}
 		assert.deepEqual(JSON.parse(String(opts.body)), call[2]);
 		return Response.json({});
 	});
 	await target.createRef();
 	await target.commit();
 	assert.deepEqual(expected, []);
+});
+test("invalid pinned contents prevent the write", async (t) => {
+	let response = baseFile;
+	const calls: unknown[] = [];
+	t.mock.method(globalThis, "fetch", async (url: string, opts: RequestInit) => {
+		calls.push([opts.method, url]);
+		return Response.json(response);
+	});
+	for (const change of [
+		{ content: "c3RhbGU=" },
+		{ sha: "bad" },
+		{ path: "another.ts" },
+		{ type: "dir" },
+		{ encoding: "utf8" },
+	]) {
+		response = { ...baseFile, ...change };
+		await assert.rejects(
+			github("unused").target(id, "before", "after").commit(),
+		);
+		assert.deepEqual(calls.splice(0), [
+			[
+				"GET",
+				`https://api.github.com/repos/${repo}/contents/${specPath}?ref=${base}`,
+			],
+		]);
+	}
+});
+test("candidate verification binds tree, file metadata and pinned contents", async (t) => {
+	const head = "a".repeat(40);
+	const blobId = "c".repeat(40);
+	const root = "1".repeat(40);
+	const contents = { ...baseFile, sha: blobId, content: "YWZ0\nZXI=" };
+	const metadata = { filename: specPath, status: "modified", sha: blobId };
+	const commit = {
+		sha: head,
+		parents: [{ sha: base }],
+		commit: { tree: { sha: root } },
+		files: [metadata],
+	};
+	const rows = new Map<string, unknown>([
+		[`commits/${head}?per_page=2`, commit],
+		[`contents/${specPath}?ref=${head}`, contents],
+	]);
+	let tree = root;
+	for (const [i, path] of specPath.split("/").entries()) {
+		const leaf = i === 2;
+		const sha = leaf ? blobId : String(i + 2).repeat(40);
+		rows.set(`git/trees/${tree}`, {
+			sha: tree,
+			truncated: false,
+			tree: [
+				{
+					path,
+					sha,
+					type: leaf ? "blob" : "tree",
+					mode: leaf ? "100644" : "040000",
+				},
+			],
+		});
+		tree = sha;
+	}
+	t.mock.method(globalThis, "fetch", async (url: string, opts: RequestInit) => {
+		assert.equal(opts.method, "GET");
+		return Response.json(
+			rows.get(url.slice(`https://api.github.com/repos/${repo}/`.length)),
+		);
+	});
+	const target = github("unused").target(id, "before", "after");
+	await target.verify(head);
+	metadata.sha = baseFile.sha;
+	await assert.rejects(target.verify(head));
+	metadata.sha = blobId;
+	contents.sha = baseFile.sha;
+	await assert.rejects(target.verify(head));
+	contents.sha = blobId;
+	contents.content = baseFile.content;
+	await assert.rejects(target.verify(head));
 });
 test("archive digest must belong to the exact successful pinned dispatch", async (t) => {
 	const repository = { full_name: "abhixhek7/first-light" },

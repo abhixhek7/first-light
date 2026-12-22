@@ -4,6 +4,7 @@ import { once } from "node:events";
 import {
 	mkdir,
 	mkdtemp,
+	realpath,
 	readdir,
 	readFile,
 	rm,
@@ -11,7 +12,7 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { digest } from "../src/checkpoint.ts";
@@ -173,6 +174,58 @@ test("local commands inspect only validated recovery state", async (t) => {
 			`${live} live local ${kind}. Comparison not verified. PR readiness withheld.`,
 		);
 	}
+});
+
+test("judge isolates child temp variables and cleans up after child failure", async (t) => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "judge-test-")));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const preload = join(root, "inspect.cjs");
+	await writeFile(
+		preload,
+		`
+const cp = require('node:child_process');
+const fs = require('node:fs');
+cp.spawnSync = (_exe, _args, {env}) => {
+  fs.writeFileSync('observed.json', JSON.stringify(env));
+  fs.writeFileSync(require('node:path').join(env.TEMP, 'child-file'), 'fixture');
+  return {status: 1};
+};
+require('node:module').syncBuiltinESMExports();
+`,
+	);
+	const paths = new Set<string>();
+	for (let i = 0; i < 2; i++) {
+		const r = spawnSync(
+			process.execPath,
+			["--require", preload, cli, "judge"],
+			{
+				cwd: root,
+				env: {
+					PATH: process.env.PATH,
+					SystemRoot: process.env.SystemRoot,
+					TEMP: root,
+					TMP: root,
+					TMPDIR: root,
+					FIXTURE_MARKER: "excluded",
+				},
+				encoding: "utf8",
+			},
+		);
+		assert.ifError(r.error);
+		assert.equal(r.status, 1);
+		assert.match(r.stderr, /Local recovery check failed/);
+		const env = JSON.parse(await readFile(join(root, "observed.json"), "utf8"));
+		assert.equal(env.FIXTURE_MARKER, undefined);
+		assert.equal(env.TEMP, env.TMP);
+		assert.equal(env.TEMP, env.TMPDIR);
+		assert.equal(dirname(env.TEMP), root);
+		paths.add(env.TEMP);
+		assert.deepEqual((await readdir(root)).sort(), [
+			"inspect.cjs",
+			"observed.json",
+		]);
+	}
+	assert.equal(paths.size, 2);
 });
 
 test("a new process resumes the saved boundary without calling its agent again", async (t) => {

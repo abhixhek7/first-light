@@ -1,4 +1,16 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { base, branchFor, entry, github, repo } from "../src/github.ts";
 import { bind, evidence, reconcile } from "../src/publication.ts";
@@ -17,6 +29,68 @@ import {
 	snapshot,
 } from "../src/candidate.ts";
 import { file } from "../src/signal.ts";
+
+// Keep the machine-wide lock and any attempted request inside the child.
+const isolatePublisher = `
+import net from 'node:net';
+import { syncBuiltinESMExports } from 'node:module';
+net.createServer = () => ({ once() {}, listen(_options, ready) { ready(); }, close() {} });
+syncBuiltinESMExports();
+globalThis.fetch = async () => {
+	process.stderr.write('unexpected fetch\\n');
+	throw Error('offline');
+};`;
+
+for (const phase of ["arguments", "setup", "archive"]) {
+	test(`publisher withholds at ${phase} without creating receipts`, async (t) => {
+		const cwd = await mkdtemp(join(tmpdir(), "publisher-"));
+		t.after(() => rm(cwd, { recursive: true, force: true }));
+		const run = "workflow_run_00000000-0000-4000-8000-000000000001";
+		const probe = `probe-${run}`;
+		await mkdir(join(cwd, ".first-light", probe), { recursive: true });
+		await writeFile(join(cwd, "empty.zip"), "");
+		const args = [
+			"--run-id",
+			run,
+			"--proof",
+			"empty.zip",
+			"--target",
+			"fixture",
+		];
+		if (phase === "arguments") args.push("--unknown");
+		const cli = fileURLToPath(new URL("../src/publish.ts", import.meta.url));
+		const env: NodeJS.ProcessEnv = {};
+		if (process.env.NODE_V8_COVERAGE)
+			env.NODE_V8_COVERAGE = process.env.NODE_V8_COVERAGE;
+		if (phase === "archive") env.FIRST_LIGHT_GITHUB_TOKEN = "fixture-only";
+		const result = spawnSync(
+			process.execPath,
+			[
+				"--import",
+				`data:text/javascript,${encodeURIComponent(isolatePublisher)}`,
+				cli,
+				...args,
+			],
+			{ cwd, env, encoding: "utf8", timeout: 10000, maxBuffer: 65536 },
+		);
+		assert.ifError(result.error);
+		assert.equal(result.signal, null);
+		assert.equal(result.status, 1);
+		assert.equal(result.stdout, "");
+		assert.deepEqual(JSON.parse(result.stderr), {
+			stage: 4,
+			result: "withheld",
+			phase,
+		});
+		assert.deepEqual((await readdir(cwd)).sort(), [
+			".first-light",
+			"empty.zip",
+		]);
+		assert.deepEqual(await readdir(join(cwd, ".first-light")), [probe]);
+		assert.deepEqual(await readdir(join(cwd, ".first-light", probe)), []);
+		assert.equal(await readFile(join(cwd, "empty.zip"), "utf8"), "");
+	});
+}
 
 const id = "workflow_run_762b8e25-3765-470a-b785-1d42f016e8b0";
 test("draft receipts cannot move between intents or journal steps", () => {

@@ -1,0 +1,45 @@
+FIRST LIGHT | Stage 6 Omega run
+UTC timestamps. This export contains selected events from one real Omega workflow.
+Target abhixhek7/first-light-target at c126465c9386f9ce7ef55286f493966f8c5ff399
+Workflow workflow_run_ec267c32-e31d-4943-bb36-435c46dcb9e1
+Tirion uses the existing included ChatGPT quota. Paid usage limit is zero.
+
+2026-12-23T03:52:10.879Z | Omega workflow started
+2026-12-23T03:52:13.497Z | Check 01/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T03:52:17.930Z | Tirion triage | WITHHOLD
+2026-12-23T04:07:12.367Z | Check 02/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T04:22:14.918Z | Check 03/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T04:37:12.444Z | Check 04/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T04:52:12.464Z | Check 05/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T05:07:11.603Z | Check 06/25 | Public reads unavailable (5 failed); workflow continued
+2026-12-23T05:22:12.905Z | Check 07/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T05:37:12.443Z | Check 08/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T05:52:12.858Z | Check 09/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T06:07:12.876Z | Check 10/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T06:22:12.429Z | Check 11/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T06:37:13.247Z | Check 12/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T06:52:12.622Z | Check 13/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T06:52:17.739Z | Tirion review | WITHHOLD
+2026-12-23T07:07:12.613Z | Check 14/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T07:22:12.938Z | Check 15/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T07:37:12.897Z | Check 16/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T07:52:12.580Z | Check 17/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T08:07:12.707Z | Check 18/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T08:22:12.827Z | Check 19/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T08:37:13.183Z | Check 20/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T08:52:12.503Z | Check 21/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T09:07:12.693Z | Check 22/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T09:22:12.811Z | Check 23/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T09:37:12.810Z | Check 24/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T09:52:12.930Z | Check 25/25 | main c126465 | SonarQube OK | equal-bounds test already in draft #1 | Stage 6 PRs 0
+2026-12-23T09:52:18.236Z | Tirion handover | WITHHOLD
+2026-12-23T09:52:18.254Z | Omega workflow finished
+
+Elapsed wall time 21607375 ms
+31 checksummed Omega checkpoints; zero clock gaps
+24 successful observations out of 25 scheduled
+Decision WITHHOLD — no current-revision hosted comparison and duplicate of the assertion in draft #1
+0 Stage 6 branches created and 0 Stage 6 draft PRs opened
+Existing draft https://github.com/abhixhek7/first-light-target/pull/1
+Target scope https://github.com/abhixhek7/first-light-target/commit/c126465c9386f9ce7ef55286f493966f8c5ff399
+SonarQube https://sonarcloud.io/api/qualitygates/project_status?analysisId=1f94d08f-f270-44fa-ab95-b3d5b0ef4ddf

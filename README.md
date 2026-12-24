@@ -4,6 +4,12 @@ First Light helps maintainers decide what to test next. Coverage alone does not 
 
 The separate [First Light test target](https://github.com/abhixhek7/first-light-target) is based on [es-toolkit](https://github.com/toss/es-toolkit) by Toss and its contributors. The sample edition links to the target source and quotes the tested guard. The target retains its own MIT license and notices.
 
+## Start here
+
+In the offline example, a first agent proposes a test and Omega saves a checkpoint. After resume, a second agent reads the original evidence and writes a short draft. The local morning edition is an operator-attested snapshot, not a live check or hosted verdict.
+
+[Setup and offline example](#setup) | [Local morning edition](#local-morning-edition) | [Historical sample](#historical-sample-handoff) | [Limitations](#limitations)
+
 ## Setup
 
 Use Node.js 24.16.0 and npm 11.13.0. Run `npm ci --ignore-scripts`.
